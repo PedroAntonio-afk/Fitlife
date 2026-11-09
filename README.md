@@ -22,6 +22,7 @@ npm install
 ```
 
 2. Instalar las dependencias específicas de iconografía requeridas por Expo:
+
    Íconos (Vector Icons):
 ```bash
 npx expo install @expo/vector-icons
