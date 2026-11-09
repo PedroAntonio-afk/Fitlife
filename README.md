@@ -22,8 +22,17 @@ npm install
 ```
 
 2. Instalar las dependencias específicas de iconografía requeridas por Expo:
+   Íconos (Vector Icons):
 ```bash
 npx expo install @expo/vector-icons
+```
+Selector de Imágenes (Galería de Fotos):
+```bash
+npx expo install expo-image-picker
+```
+Almacenamiento Local (Persistencia de datos sin necesidad de nube):
+```bash
+npx expo install @react-native-async-storage/async-storage
 ```
 
 ## Iniciar el Proyecto
