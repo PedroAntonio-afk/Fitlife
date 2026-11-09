@@ -31,7 +31,7 @@ npx expo install @expo/vector-icons
 ```bash
 npx expo install expo-image-picker
 ```
-   Almacenamiento Local (Persistencia de datos sin necesidad de nube):
+Almacenamiento Local (Persistencia de datos sin necesidad de nube):
 ```bash
 npx expo install @react-native-async-storage/async-storage
 ```
