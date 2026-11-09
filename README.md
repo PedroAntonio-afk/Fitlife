@@ -26,11 +26,11 @@ npm install
 ```bash
 npx expo install @expo/vector-icons
 ```
-Selector de Imágenes (Galería de Fotos):
+   Selector de Imágenes (Galería de Fotos):
 ```bash
 npx expo install expo-image-picker
 ```
-Almacenamiento Local (Persistencia de datos sin necesidad de nube):
+   Almacenamiento Local (Persistencia de datos sin necesidad de nube):
 ```bash
 npx expo install @react-native-async-storage/async-storage
 ```
