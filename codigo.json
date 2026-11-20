@@ -1,0 +1,1909 @@
+import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import {
+    ActivityIndicator,
+    Image,
+    Modal,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
+} from 'react-native';
+
+import {
+    getCurrentUser,
+    logoutAccount,
+    updateCurrentUserProfile,
+    updateCurrentUserProgress
+} from '@/services/storage';
+import { UserAccount } from '@/types/auth';
+
+export default function App() {
+  const [currentAccount, setCurrentAccount] = useState<UserAccount | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
+  const [activeNav, setActiveNav] = useState<'Inicio' | 'Rutinas' | 'Dieta' | 'Perfil'>('Inicio');
+  const [showQr, setShowQr] = useState(false);
+  const [showCalendarModal, setShowCalendarModal] = useState(false);
+  const [showWarmupModal, setShowWarmupModal] = useState(false);
+  const [showAddLibraryModal, setShowAddLibraryModal] = useState(false);
+  const [showCongratsModal, setShowCongratsModal] = useState(false);
+  const [extraDaysInput, setExtraDaysInput] = useState('1');
+
+  // Estados para creador de ejercicios en biblioteca
+  const [newExTitle, setNewExTitle] = useState('');
+  const [newExFocus, setNewExFocus] = useState('Fuerza');
+  const [newExMinutes, setNewExMinutes] = useState('30');
+
+  // Modal de alertas personalizadas
+  const [customModal, setCustomModal] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+    icon: any;
+    iconColor: string;
+    onConfirm: (() => void) | null;
+    confirmText: string;
+    showCancel: boolean;
+  }>({
+    visible: false,
+    title: '',
+    message: '',
+    icon: 'information',
+    iconColor: '#2EF07E',
+    onConfirm: null,
+    confirmText: 'Aceptar',
+    showCancel: false,
+  });
+
+  // Datos de usuario
+  const [userName, setUserName] = useState('Alex');
+  const [userAge, setUserAge] = useState('28');
+  const [userWeight, setUserWeight] = useState('75');
+  const [userHeight, setUserHeight] = useState('178');
+  const [targetDays, setTargetDays] = useState('4');
+  const [targetWeeks, setTargetWeeks] = useState('4');
+  const [profileImage, setProfileImage] = useState<string | null>(null);
+
+  // Progreso de fitness
+  const [progressDays, setProgressDays] = useState(3);
+  const [progressMins, setProgressMins] = useState(45);
+  const [progressKcal, setProgressKcal] = useState(1655);
+  const [waterGlasses, setWaterGlasses] = useState(6); // 6 vasos = 1.5 L
+
+  // Sub-tab de rutinas
+  const [activeRoutineTab, setActiveRoutineTab] = useState<'Hoy' | 'Semana' | 'Biblioteca'>('Hoy');
+
+  // Rutinas activas de hoy (estilo imagen 1)
+  const [todayExercises, setTodayExercises] = useState([
+    {
+      id: 'ex-1',
+      code: '01 / PECHO · FUERZA',
+      title: 'Press de banca',
+      details: '4 series × 12 rep.',
+      rest: '60 s descanso',
+      image: 'https://images.unsplash.com/photo-1571019614242-c5c5dee9f50b?q=80&w=260&auto=format&fit=crop',
+      completed: false,
+    },
+    {
+      id: 'ex-2',
+      code: '02 / ESPALDA · CONTROL',
+      title: 'Remo con mancuerna',
+      details: '3 series × 12 rep.',
+      rest: '60 s descanso',
+      image: 'https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e?q=80&w=260&auto=format&fit=crop',
+      completed: false,
+    },
+    {
+      id: 'ex-3',
+      code: '03 / HOMBROS · POTENCIA',
+      title: 'Press de hombros',
+      details: '3 series × 10 rep.',
+      rest: '60 s descanso',
+      image: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=260&auto=format&fit=crop',
+      completed: false,
+    },
+  ]);
+
+  // Biblioteca de ejercicios
+  const [exercisesLibrary, setExercisesLibrary] = useState([
+    {
+      id: 'lib-1',
+      title: 'Sentadillas con barra libre',
+      details: '4 series · 10 reps · 400 kcal est.',
+      focus: 'Piernas y Glúteos',
+      image: 'https://images.unsplash.com/photo-1574680096145-d05b474e2155?q=80&w=260&auto=format&fit=crop',
+    },
+    {
+      id: 'lib-2',
+      title: 'Dominadas con peso corporal',
+      details: '4 series · 8 reps · 280 kcal est.',
+      focus: 'Espalda y Dorsales',
+      image: 'https://images.unsplash.com/photo-1598971639058-fab3c3109a00?q=80&w=260&auto=format&fit=crop',
+    },
+  ]);
+
+  // Comidas completadas
+  const [completedMeals, setCompletedMeals] = useState<{
+    desayuno: boolean;
+    almuerzo: boolean;
+    cena: boolean;
+  }>({
+    desayuno: true,
+    almuerzo: true,
+    cena: true,
+  });
+
+  useEffect(() => {
+    loadStoredData();
+  }, []);
+
+  const showAlert = (
+    title: string,
+    message: string,
+    icon: any = 'information',
+    iconColor: string = '#2EF07E',
+    onConfirm: (() => void) | null = null,
+    confirmText: string = 'Aceptar',
+    showCancel: boolean = false
+  ) => {
+    setCustomModal({
+      visible: true,
+      title,
+      message,
+      icon,
+      iconColor,
+      onConfirm,
+      confirmText,
+      showCancel,
+    });
+  };
+
+  const loadStoredData = async () => {
+    try {
+      const user = await getCurrentUser();
+      if (!user) {
+        setIsInitializing(false);
+        router.replace('/auth');
+        return;
+      }
+
+      setCurrentAccount(user);
+      if (user.profile.name) setUserName(user.profile.name);
+      if (user.profile.age) setUserAge(user.profile.age);
+      if (user.profile.weight) setUserWeight(user.profile.weight);
+      if (user.profile.height) setUserHeight(user.profile.height);
+      if (user.profile.targetDays) setTargetDays(user.profile.targetDays);
+      if (user.profile.targetWeeks) setTargetWeeks(user.profile.targetWeeks);
+      if (user.profile.avatarUri) setProfileImage(user.profile.avatarUri);
+
+      if (user.progress) {
+        setProgressDays(user.progress.daysCompleted ?? 3);
+        setProgressMins(user.progress.minutesTrained ?? 45);
+        setProgressKcal(user.progress.kcalBurned ?? 1655);
+        setWaterGlasses(user.progress.waterGlasses ?? 6);
+        if (user.progress.completedMeals) {
+          setCompletedMeals(user.progress.completedMeals);
+        }
+      }
+    } catch (error) {
+      console.log('Error cargando usuario actual', error);
+    } finally {
+      setIsInitializing(false);
+    }
+  };
+
+  const pickImage = async () => {
+    let result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+
+    if (!result.canceled && result.assets && result.assets.length > 0) {
+      const uri = result.assets[0].uri;
+      setProfileImage(uri);
+      if (currentAccount) {
+        await updateCurrentUserProfile(currentAccount.id, { avatarUri: uri });
+      }
+    }
+  };
+
+  // Cálculos antropométricos dinámicos
+  const weightNum = parseFloat(userWeight) || 75;
+  const heightNum = parseFloat(userHeight) || 178;
+  const maxGoalDays = parseInt(targetDays) || 4;
+  const totalWeeks = parseInt(targetWeeks) || 4;
+
+  const targetKcal = 2200;
+  const remainingKcal = Math.max(0, targetKcal - progressKcal);
+  const kcalPercent = Math.min(100, Math.round((progressKcal / targetKcal) * 100));
+
+  // Macros adaptados a la imagen 1
+  const proteinGrams = Math.round(weightNum * 1.86); // ~140g objetivo, 110g consumido
+  const carbsGrams = Math.round(weightNum * 3.0); // ~230g objetivo, 180g consumido
+  const fatGrams = Math.round(weightNum * 0.8); // ~60g objetivo, 55g consumido
+
+  const handleDrinkWater = async () => {
+    const newCount = waterGlasses + 1;
+    setWaterGlasses(newCount);
+    if (currentAccount) {
+      await updateCurrentUserProgress(currentAccount.id, { waterGlasses: newCount });
+    }
+    const liters = (newCount * 0.25).toFixed(1);
+    showAlert('Hidratación Registrada', `Has consumido ${liters} L de agua acumulados hoy.`, 'water', '#2EF07E');
+  };
+
+  const handleToggleExercise = (id: string) => {
+    setTodayExercises((prev) =>
+      prev.map((ex) => (ex.id === id ? { ...ex, completed: !ex.completed } : ex))
+    );
+  };
+
+  const handleFinishRoutine = async () => {
+    const newDays = progressDays + 1;
+    const newMins = progressMins + 45;
+    const newKcal = progressKcal + 420;
+
+    setProgressDays(newDays);
+    setProgressMins(newMins);
+    setProgressKcal(newKcal);
+
+    if (currentAccount) {
+      await updateCurrentUserProgress(currentAccount.id, {
+        daysCompleted: newDays,
+        minutesTrained: newMins,
+        kcalBurned: newKcal,
+      });
+    }
+
+    setShowCongratsModal(true);
+  };
+
+  const toggleMeal = async (meal: 'desayuno' | 'almuerzo' | 'cena') => {
+    const updatedMeals = { ...completedMeals, [meal]: !completedMeals[meal] };
+    setCompletedMeals(updatedMeals);
+    if (currentAccount) {
+      await updateCurrentUserProgress(currentAccount.id, { completedMeals: updatedMeals });
+    }
+  };
+
+  const handleSaveProfile = async () => {
+    if (!userName.trim()) {
+      showAlert('Nombre requerido', 'Por favor ingresa tu nombre.', 'alert-circle', '#ef4444');
+      return;
+    }
+    if (currentAccount) {
+      await updateCurrentUserProfile(currentAccount.id, {
+        name: userName.trim(),
+        age: userAge,
+        weight: userWeight,
+        height: userHeight,
+        targetDays: targetDays,
+        targetWeeks: targetWeeks,
+      });
+    }
+    showAlert('Cambios Guardados', 'Tus datos personales y metas han sido actualizados con éxito.', 'check-circle', '#2EF07E');
+  };
+
+  const handleLogout = () => {
+    showAlert(
+      'Cerrar Sesión',
+      '¿Deseas salir de tu cuenta en este dispositivo?',
+      'logout',
+      '#ef4444',
+      async () => {
+        await logoutAccount();
+        router.replace('/auth');
+      },
+      'Cerrar Sesión',
+      true
+    );
+  };
+
+  const handleAddNewExerciseToLibrary = () => {
+    if (!newExTitle.trim()) {
+      showAlert('Campo requerido', 'Ingresa el nombre del ejercicio.', 'alert-circle', '#ef4444');
+      return;
+    }
+    const mins = parseFloat(newExMinutes) || 30;
+    const burn = Math.round(mins * (weightNum * 0.1));
+    const newObj = {
+      id: `lib-${Date.now()}`,
+      title: newExTitle.trim(),
+      details: `${mins} min · ${burn} kcal est.`,
+      focus: newExFocus,
+      image: 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?q=80&w=260&auto=format&fit=crop',
+    };
+    setExercisesLibrary((prev) => [newObj, ...prev]);
+    setNewExTitle('');
+    setShowAddLibraryModal(false);
+    showAlert('Ejercicio Creado', `Se agregó "${newObj.title}" a tu biblioteca.`, 'check-circle', '#2EF07E');
+  };
+
+  if (isInitializing) {
+    return (
+      <View style={[styles.mainContainer, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color="#2EF07E" />
+      </View>
+    );
+  }
+
+  // ----------------------------------------------------
+  // VISTA 1: INICIO (Pantalla 1 imagen oscura)
+  // ----------------------------------------------------
+  const renderInicio = () => (
+    <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      {/* Header Eyebrow + Título + Icono Campana */}
+      <View style={styles.headerRow}>
+        <View>
+          <Text style={styles.eyebrowText}>LUNES, 9 DE NOVIEMBRE</Text>
+          <Text style={styles.headerTitleLarge}>Vamos, {userName.split(' ')[0]}</Text>
+        </View>
+        <TouchableOpacity style={styles.headerIconBtn} onPress={() => setShowCalendarModal(true)}>
+          <Ionicons name="notifications-outline" size={20} color="#94A3B8" />
+          <View style={styles.notificationDot} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Tarjeta: Espacio para ti / Aforo */}
+      <View style={styles.darkCard}>
+        <View style={styles.cardTwoColumns}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={styles.cardCategoryText}>TU GIMNASIO, AHORA</Text>
+            <Text style={styles.cardMainHeading}>Espacio para ti</Text>
+            <Text style={styles.cardSubtitle}>Entrena a tu ritmo.</Text>
+
+            <View style={styles.capacityPill}>
+              <View style={styles.pillGreenDot} />
+              <Text style={styles.pillGreenText}>Aforo moderado</Text>
+            </View>
+
+            <Text style={styles.liveCountText}>48 de 80 personas <Text style={styles.mutedDot}>·</Text> En vivo</Text>
+          </View>
+
+          {/* Anillo de Ocupación circular */}
+          <View style={styles.circleProgressWrapper}>
+            <View style={styles.circleProgressRing}>
+              <Text style={styles.circlePercentNumber}>60%</Text>
+              <Text style={styles.circlePercentLabel}>ocupación</Text>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {/* Botón Destacado Verde Neón: Mostrar QR */}
+      <TouchableOpacity style={styles.neonQrButton} onPress={() => setShowQr(true)}>
+        <View style={styles.neonQrContent}>
+          <MaterialCommunityIcons name="qrcode-scan" size={22} color="#0B111E" style={{ marginRight: 10 }} />
+          <Text style={styles.neonQrText}>Mostrar QR</Text>
+        </View>
+        <Feather name="chevron-right" size={22} color="#0B111E" />
+      </TouchableOpacity>
+
+      {/* Fila de 2 Tarjetas Cuadradas: Calentar & Agua */}
+      <View style={styles.twoCardsRow}>
+        {/* Calentar */}
+        <TouchableOpacity style={styles.squareCard} onPress={() => setShowWarmupModal(true)}>
+          <View style={styles.squareCardHeader}>
+            <View style={styles.subtleIconBox}>
+              <MaterialCommunityIcons name="lightning-bolt-outline" size={20} color="#2EF07E" />
+            </View>
+            <Feather name="plus" size={18} color="#64748B" />
+          </View>
+          <Text style={styles.squareCardTitle}>Calentar</Text>
+          <Text style={styles.squareCardSub}>5 min · Actívate</Text>
+        </TouchableOpacity>
+
+        {/* Agua */}
+        <TouchableOpacity style={styles.squareCard} onPress={handleDrinkWater}>
+          <View style={styles.squareCardHeader}>
+            <View style={styles.subtleIconBox}>
+              <Ionicons name="water-outline" size={20} color="#2EF07E" />
+            </View>
+            <View style={styles.circlePlusBtn}>
+              <Feather name="plus" size={16} color="#0B111E" />
+            </View>
+          </View>
+          <Text style={styles.squareCardTitle}>Agua</Text>
+          <Text style={styles.squareCardSub}>{(waterGlasses * 0.25).toFixed(1)} / 2,5 L</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Tarjeta Sigue Sumando / Tu mejor versión */}
+      <View style={styles.darkCardMotivation}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={styles.cardCategoryText}>SIGUE SUMANDO</Text>
+            <Text style={styles.motivationHeading}>Tu mejor versión,{'\n'}un día a la vez.</Text>
+            <Text style={styles.motivationSub}>
+              Llevas {progressDays} de {maxGoalDays} sesiones esta semana
+            </Text>
+          </View>
+          <View style={styles.lightningCircle}>
+            <MaterialCommunityIcons name="lightning-bolt" size={24} color="#2EF07E" />
+          </View>
+        </View>
+
+        {/* Barra de progreso verde neón dividida */}
+        <View style={styles.progressBarTrack}>
+          <View
+            style={[
+              styles.progressBarFill,
+              { width: `${Math.min(100, Math.round((progressDays / maxGoalDays) * 100))}%` },
+            ]}
+          />
+        </View>
+      </View>
+
+      <View style={{ height: 100 }} />
+    </ScrollView>
+  );
+
+  // ----------------------------------------------------
+  // VISTA 2: RUTINAS (Pantalla 2 imagen oscura)
+  // ----------------------------------------------------
+  const renderRutinas = () => (
+    <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      {/* Header Eyebrow + Título + Badge Semana */}
+      <View style={styles.headerRow}>
+        <View>
+          <Text style={styles.eyebrowText}>CONSTANCIA QUE TRANSFORMA</Text>
+          <Text style={styles.headerTitleLarge}>Tus rutinas</Text>
+        </View>
+        <View style={styles.weekBadge}>
+          <Text style={styles.weekBadgeText}>Semana 0{totalWeeks}</Text>
+        </View>
+      </View>
+
+      {/* Selector de Tabs Cápsula (Hoy, Semana, Biblioteca) */}
+      <View style={styles.capsuleTabsContainer}>
+        {(['Hoy', 'Semana', 'Biblioteca'] as const).map((tab) => (
+          <TouchableOpacity
+            key={tab}
+            style={[styles.capsuleTab, activeRoutineTab === tab && styles.capsuleTabActive]}
+            onPress={() => setActiveRoutineTab(tab)}>
+            <Text style={[styles.capsuleTabText, activeRoutineTab === tab && styles.capsuleTabTextActive]}>
+              {tab}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {activeRoutineTab === 'Hoy' && (
+        <>
+          {/* Banner Resumen de Sesión */}
+          <View style={styles.sessionBannerCard}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardCategoryText}>FUERZA · TREN SUPERIOR</Text>
+              <Text style={styles.sessionBannerTitle}>Un poco más fuerte.</Text>
+              <Text style={styles.sessionBannerSub}>45 min / {todayExercises.length} ejercicios</Text>
+            </View>
+            <View style={styles.clockIconBox}>
+              <Ionicons name="time-outline" size={24} color="#2EF07E" />
+            </View>
+          </View>
+
+          {/* Encabezado Lista de Ejercicios */}
+          <View style={styles.listSectionHeader}>
+            <Text style={styles.sectionTitleDark}>Tu sesión de hoy</Text>
+            <Text style={styles.sectionCountText}>
+              {todayExercises.filter((e) => e.completed).length} de {todayExercises.length}
+            </Text>
+          </View>
+
+          {/* Tarjetas de Ejercicios de la Sesión */}
+          {todayExercises.map((exercise) => (
+            <View key={exercise.id} style={styles.exerciseCardItem}>
+              <Image source={{ uri: exercise.image }} style={styles.exerciseImageThumb} />
+              <View style={styles.exerciseInfoContainer}>
+                <Text style={styles.exerciseCategoryCode}>{exercise.code}</Text>
+                <Text style={styles.exerciseMainName}>{exercise.title}</Text>
+                <Text style={styles.exerciseSeriesReps}>{exercise.details}</Text>
+
+                <View style={styles.exerciseActionRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.exerciseStartBtn,
+                      exercise.completed && { backgroundColor: '#132A20', borderWidth: 1, borderColor: '#2EF07E' },
+                    ]}
+                    onPress={() => handleToggleExercise(exercise.id)}>
+                    <Ionicons
+                      name={exercise.completed ? 'checkmark-circle' : 'play'}
+                      size={14}
+                      color={exercise.completed ? '#2EF07E' : '#0B111E'}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text
+                      style={[
+                        styles.exerciseStartBtnText,
+                        exercise.completed && { color: '#2EF07E' },
+                      ]}>
+                      {exercise.completed ? 'Hecho' : 'Empezar'}
+                    </Text>
+                  </TouchableOpacity>
+                  <Text style={styles.exerciseRestTime}>{exercise.rest}</Text>
+                </View>
+              </View>
+            </View>
+          ))}
+
+          {/* Botón Finalizar Sesión */}
+          <TouchableOpacity style={styles.finishWorkoutNeonBtn} onPress={handleFinishRoutine}>
+            <MaterialCommunityIcons name="check-all" size={22} color="#0B111E" style={{ marginRight: 8 }} />
+            <Text style={styles.finishWorkoutNeonBtnText}>Completar Entrenamiento de Hoy</Text>
+          </TouchableOpacity>
+        </>
+      )}
+
+      {activeRoutineTab === 'Semana' && (
+        <View style={styles.darkCard}>
+          <Text style={styles.cardMainHeading}>Plan Semanal</Text>
+          <Text style={styles.cardSubtitle}>Meta: {maxGoalDays} días por semana</Text>
+          <View style={{ marginTop: 16 }}>
+            {['Lunes: Pecho y Tríceps', 'Miércoles: Espalda y Bíceps', 'Viernes: Piernas y Core'].map((ses, idx) => (
+              <View key={idx} style={styles.weekPlanRow}>
+                <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>Sesión {idx + 1}</Text>
+                <Text style={{ color: '#2EF07E', fontSize: 13 }}>{ses}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {activeRoutineTab === 'Biblioteca' && (
+        <View>
+          <TouchableOpacity style={styles.neonSecondaryBtn} onPress={() => setShowAddLibraryModal(true)}>
+            <Feather name="plus-circle" size={18} color="#2EF07E" style={{ marginRight: 8 }} />
+            <Text style={styles.neonSecondaryBtnText}>Crear ejercicio personalizado</Text>
+          </TouchableOpacity>
+
+          {exercisesLibrary.map((item) => (
+            <View key={item.id} style={styles.exerciseCardItem}>
+              <Image source={{ uri: item.image }} style={styles.exerciseImageThumb} />
+              <View style={styles.exerciseInfoContainer}>
+                <Text style={styles.exerciseCategoryCode}>{item.focus.toUpperCase()}</Text>
+                <Text style={styles.exerciseMainName}>{item.title}</Text>
+                <Text style={styles.exerciseSeriesReps}>{item.details}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+
+      <View style={{ height: 100 }} />
+    </ScrollView>
+  );
+
+  // ----------------------------------------------------
+  // VISTA 3: ALIMENTACIÓN (Pantalla 3 imagen oscura)
+  // ----------------------------------------------------
+  const renderDieta = () => (
+    <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      {/* Header Eyebrow + Título + Icono Calendario */}
+      <View style={styles.headerRow}>
+        <View>
+          <Text style={styles.eyebrowText}>NUTRE TU MEJOR VERSIÓN</Text>
+          <Text style={styles.headerTitleLarge}>Tu alimentación</Text>
+        </View>
+        <TouchableOpacity
+          style={styles.headerIconBtn}
+          onPress={() =>
+            showAlert(
+              'Balance Nutricional',
+              'Calorías y macronutrientes adaptados automáticamente a tu peso y entrenamientos.',
+              'food-apple-outline',
+              '#2EF07E'
+            )
+          }>
+          <Ionicons name="calendar-outline" size={20} color="#94A3B8" />
+        </TouchableOpacity>
+      </View>
+
+      {/* Tarjeta de Calorías y Macronutrientes */}
+      <View style={styles.darkCard}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={styles.cardCategoryText}>CALORÍAS DE HOY</Text>
+          <View style={styles.pillGreenMini}>
+            <Text style={styles.pillGreenMiniText}>{kcalPercent}%</Text>
+          </View>
+        </View>
+
+        {/* Número Gigante Kcal */}
+        <View style={styles.caloriesNumberRow}>
+          <Text style={styles.caloriesGiantNumber}>{progressKcal.toLocaleString()}</Text>
+          <Text style={styles.caloriesTotalGoalText}>/ {targetKcal.toLocaleString()} kcal</Text>
+        </View>
+
+        {/* Barra de progreso de calorías verde neón */}
+        <View style={styles.progressBarTrack}>
+          <View style={[styles.progressBarFill, { width: `${kcalPercent}%` }]} />
+        </View>
+
+        <Text style={styles.caloriesRemainingGoalText}>{remainingKcal} kcal para tu objetivo</Text>
+
+        {/* 3 Barras de Macronutrientes: Proteínas, Carbos, Grasas */}
+        <View style={styles.macroBarsContainer}>
+          {/* Proteínas (Azul) */}
+          <View style={styles.macroCol}>
+            <View style={styles.macroColorDotRow}>
+              <View style={[styles.macroBarIndicator, { backgroundColor: '#38BDF8' }]} />
+              <Text style={styles.macroLabelText}>Proteínas</Text>
+            </View>
+            <Text style={styles.macroCurrentValue}>110 g</Text>
+            <Text style={styles.macroGoalValue}>/ {proteinGrams} g</Text>
+          </View>
+
+          {/* Carbos (Verde) */}
+          <View style={styles.macroCol}>
+            <View style={styles.macroColorDotRow}>
+              <View style={[styles.macroBarIndicator, { backgroundColor: '#2EF07E' }]} />
+              <Text style={styles.macroLabelText}>Carbos</Text>
+            </View>
+            <Text style={styles.macroCurrentValue}>180 g</Text>
+            <Text style={styles.macroGoalValue}>/ {carbsGrams} g</Text>
+          </View>
+
+          {/* Grasas (Naranja/Amarillo) */}
+          <View style={styles.macroCol}>
+            <View style={styles.macroColorDotRow}>
+              <View style={[styles.macroBarIndicator, { backgroundColor: '#F59E0B' }]} />
+              <Text style={styles.macroLabelText}>Grasas</Text>
+            </View>
+            <Text style={styles.macroCurrentValue}>55 g</Text>
+            <Text style={styles.macroGoalValue}>/ {fatGrams} g</Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Lista: En tu menú */}
+      <View style={styles.listSectionHeader}>
+        <Text style={styles.sectionTitleDark}>En tu menú</Text>
+        <Text style={styles.sectionCountText}>
+          {Object.values(completedMeals).filter(Boolean).length} completadas
+        </Text>
+      </View>
+
+      {/* Comida 1: Desayuno */}
+      <View style={styles.mealCardItem}>
+        <Image
+          source={{ uri: 'https://images.unsplash.com/photo-1517673132405-a56a62b18caf?q=80&w=260&auto=format&fit=crop' }}
+          style={styles.mealThumb}
+        />
+        <View style={styles.mealTextWrapper}>
+          <Text style={styles.mealTitleBold}>Desayuno</Text>
+          <Text style={styles.mealDescription}>Yogur, avena y frutos rojos</Text>
+          <Text style={styles.mealCaloriesMeta}>480 kcal · 08:30</Text>
+        </View>
+        <TouchableOpacity onPress={() => toggleMeal('desayuno')} style={styles.checkCircleBtn}>
+          <Ionicons
+            name={completedMeals.desayuno ? 'checkmark-circle' : 'ellipse-outline'}
+            size={26}
+            color={completedMeals.desayuno ? '#2EF07E' : '#334155'}
+          />
+        </TouchableOpacity>
+      </View>
+
+      {/* Comida 2: Almuerzo */}
+      <View style={styles.mealCardItem}>
+        <Image
+          source={{ uri: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=260&auto=format&fit=crop' }}
+          style={styles.mealThumb}
+        />
+        <View style={styles.mealTextWrapper}>
+          <Text style={styles.mealTitleBold}>Almuerzo</Text>
+          <Text style={styles.mealDescription}>Pollo con quinoa y verduras</Text>
+          <Text style={styles.mealCaloriesMeta}>690 kcal · 14:00</Text>
+        </View>
+        <TouchableOpacity onPress={() => toggleMeal('almuerzo')} style={styles.checkCircleBtn}>
+          <Ionicons
+            name={completedMeals.almuerzo ? 'checkmark-circle' : 'ellipse-outline'}
+            size={26}
+            color={completedMeals.almuerzo ? '#2EF07E' : '#334155'}
+          />
+        </TouchableOpacity>
+      </View>
+
+      {/* Comida 3: Cena */}
+      <View style={styles.mealCardItem}>
+        <Image
+          source={{ uri: 'https://images.unsplash.com/photo-1467003909585-2f8a72700288?q=80&w=260&auto=format&fit=crop' }}
+          style={styles.mealThumb}
+        />
+        <View style={styles.mealTextWrapper}>
+          <Text style={styles.mealTitleBold}>Cena</Text>
+          <Text style={styles.mealDescription}>Salmón con ensalada verde</Text>
+          <Text style={styles.mealCaloriesMeta}>485 kcal · 20:30</Text>
+        </View>
+        <TouchableOpacity onPress={() => toggleMeal('cena')} style={styles.checkCircleBtn}>
+          <Ionicons
+            name={completedMeals.cena ? 'checkmark-circle' : 'ellipse-outline'}
+            size={26}
+            color={completedMeals.cena ? '#2EF07E' : '#334155'}
+          />
+        </TouchableOpacity>
+      </View>
+
+      <View style={{ height: 100 }} />
+    </ScrollView>
+  );
+
+  // ----------------------------------------------------
+  // VISTA 4: PERFIL (Pantalla 4 imagen oscura)
+  // ----------------------------------------------------
+  const renderPerfil = () => (
+    <ScrollView style={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      {/* Header Eyebrow + Título + Icono Opciones (...) */}
+      <View style={styles.headerRow}>
+        <View>
+          <Text style={styles.eyebrowText}>TU PROGRESO EMPIEZA CONTIGO</Text>
+          <Text style={styles.headerTitleLarge}>Mi perfil</Text>
+        </View>
+        <TouchableOpacity style={styles.headerIconBtn} onPress={handleLogout}>
+          <Feather name="more-horizontal" size={20} color="#94A3B8" />
+        </TouchableOpacity>
+      </View>
+
+      {/* Avatar Central con Anillo Verde y Lápiz */}
+      <View style={styles.profileAvatarHero}>
+        <TouchableOpacity onPress={pickImage} style={styles.avatarGlowCircle}>
+          {profileImage ? (
+            <Image source={{ uri: profileImage }} style={styles.avatarImgReal} />
+          ) : (
+            <View style={styles.avatarDefaultPlaceholder}>
+              <Ionicons name="person" size={48} color="#94A3B8" />
+            </View>
+          )}
+          <View style={styles.pencilEditBadge}>
+            <MaterialCommunityIcons name="pencil" size={14} color="#0B111E" />
+          </View>
+        </TouchableOpacity>
+        <Text style={styles.profileHeroName}>{userName}</Text>
+        <Text style={styles.profileHeroSub}>Miembro desde septiembre de 2026</Text>
+      </View>
+
+      {/* Fila de 3 Métricas: PRO, Sesiones, Semanas */}
+      <View style={styles.profileStatsRow}>
+        <View style={styles.profileStatBox}>
+          <Text style={[styles.profileStatNumber, { color: '#2EF07E' }]}>PRO</Text>
+          <Text style={styles.profileStatSubLabel}>Plan activo</Text>
+        </View>
+        <View style={styles.profileStatBox}>
+          <Text style={styles.profileStatNumber}>12</Text>
+          <Text style={styles.profileStatSubLabel}>Sesiones</Text>
+        </View>
+        <View style={styles.profileStatBox}>
+          <Text style={styles.profileStatNumber}>0{totalWeeks}</Text>
+          <Text style={styles.profileStatSubLabel}>Semanas</Text>
+        </View>
+      </View>
+
+      {/* Sección: Datos personales */}
+      <View style={styles.personalDataContainer}>
+        <Text style={styles.personalDataTitle}>Datos personales</Text>
+        <Text style={styles.personalDataSub}>Un plan que se adapta a ti.</Text>
+
+        <Text style={styles.darkInputLabel}>Nombre</Text>
+        <View style={styles.darkInputRowWrapper}>
+          <TextInput
+            style={styles.darkTextInput}
+            value={userName}
+            onChangeText={setUserName}
+            placeholderTextColor="#64748B"
+          />
+          <MaterialCommunityIcons name="pencil-outline" size={18} color="#64748B" />
+        </View>
+
+        {/* Fila de 3 Cajitas Oscuras: Edad, Peso, Altura */}
+        <View style={styles.threeInputsRow}>
+          <View style={styles.statInputBox}>
+            <Text style={styles.statInputTopLabel}>Edad</Text>
+            <View style={styles.statInputValueRow}>
+              <TextInput
+                style={styles.statInnerInput}
+                value={userAge}
+                onChangeText={setUserAge}
+                keyboardType="numeric"
+              />
+              <Text style={styles.statUnitText}>años</Text>
+            </View>
+          </View>
+
+          <View style={styles.statInputBox}>
+            <Text style={styles.statInputTopLabel}>Peso</Text>
+            <View style={styles.statInputValueRow}>
+              <TextInput
+                style={styles.statInnerInput}
+                value={userWeight}
+                onChangeText={setUserWeight}
+                keyboardType="numeric"
+              />
+              <Text style={styles.statUnitText}>kg</Text>
+            </View>
+          </View>
+
+          <View style={styles.statInputBox}>
+            <Text style={styles.statInputTopLabel}>Altura</Text>
+            <View style={styles.statInputValueRow}>
+              <TextInput
+                style={styles.statInnerInput}
+                value={userHeight}
+                onChangeText={setUserHeight}
+                keyboardType="numeric"
+              />
+              <Text style={styles.statUnitText}>cm</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Botón Verde Neón Ancho: Guardar cambios */}
+        <TouchableOpacity style={styles.neonSaveButton} onPress={handleSaveProfile}>
+          <Ionicons name="checkmark" size={20} color="#0B111E" style={{ marginRight: 6 }} />
+          <Text style={styles.neonSaveButtonText}>Guardar cambios</Text>
+        </TouchableOpacity>
+
+        {/* Leyenda de Seguridad */}
+        <View style={styles.securityLegendRow}>
+          <Ionicons name="lock-closed-outline" size={14} color="#64748B" style={{ marginRight: 6 }} />
+          <Text style={styles.securityLegendText}>Tus datos, siempre protegidos.</Text>
+        </View>
+      </View>
+
+      {/* Botón de Cerrar Sesión */}
+      <TouchableOpacity style={styles.darkLogoutBtn} onPress={handleLogout}>
+        <Ionicons name="log-out-outline" size={18} color="#EF4444" style={{ marginRight: 8 }} />
+        <Text style={styles.darkLogoutBtnText}>Cerrar Sesión</Text>
+      </TouchableOpacity>
+
+      <View style={{ height: 100 }} />
+    </ScrollView>
+  );
+
+  return (
+    <View style={styles.mainContainer}>
+      <View style={styles.contentArea}>
+        {activeNav === 'Inicio' && renderInicio()}
+        {activeNav === 'Rutinas' && renderRutinas()}
+        {activeNav === 'Dieta' && renderDieta()}
+        {activeNav === 'Perfil' && renderPerfil()}
+      </View>
+
+      {/* MODAL QR (Estilo Oscuro) */}
+      <Modal visible={showQr} animationType="slide" transparent={false} onRequestClose={() => setShowQr(false)}>
+        <View style={[styles.mainContainer, { paddingHorizontal: 24, paddingTop: 60 }]}>
+          <View style={styles.headerRow}>
+            <TouchableOpacity onPress={() => setShowQr(false)} style={styles.headerIconBtn}>
+              <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+            </TouchableOpacity>
+            <Text style={styles.headerTitleLarge}>Mi Acceso</Text>
+            <View style={{ width: 40 }} />
+          </View>
+
+          <View style={[styles.darkCard, { alignItems: 'center', marginTop: 24 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', width: '100%', marginBottom: 20 }}>
+              <View style={styles.avatarDefaultPlaceholder}>
+                <Ionicons name="person" size={26} color="#94A3B8" />
+              </View>
+              <View style={{ marginLeft: 12, flex: 1 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '700' }}>{userName}</Text>
+                <Text style={{ color: '#7E8B9F', fontSize: 12 }}>Socio activo</Text>
+              </View>
+              <View style={styles.pillGreenMini}>
+                <Text style={styles.pillGreenMiniText}>Membresía activa</Text>
+              </View>
+            </View>
+
+            <View style={styles.qrCodeDarkWrapper}>
+              <MaterialCommunityIcons name="qrcode" size={200} color="#0B111E" />
+            </View>
+
+            <Text style={{ color: '#7E8B9F', fontSize: 12, textAlign: 'center', marginVertical: 16 }}>
+              Presenta este código en el lector de acceso del gimnasio.
+            </Text>
+
+            <View style={styles.validAccessPill}>
+              <MaterialCommunityIcons name="shield-check" size={16} color="#2EF07E" style={{ marginRight: 6 }} />
+              <Text style={{ color: '#2EF07E', fontSize: 12, fontWeight: '600' }}>
+                Acceso válido • Hoy, 10:00 a 22:00
+              </Text>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL ALERTAS GENÉRICAS */}
+      <Modal visible={customModal.visible} transparent={true} animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContentBox}>
+            <MaterialCommunityIcons name={customModal.icon} size={44} color={customModal.iconColor} />
+            <Text style={styles.modalTitleText}>{customModal.title}</Text>
+            <Text style={styles.modalBodyText}>{customModal.message}</Text>
+
+            <View style={{ flexDirection: 'row', width: '100%', justifyContent: 'space-between' }}>
+              {customModal.showCancel && (
+                <TouchableOpacity
+                  style={[styles.modalBtnBase, { backgroundColor: '#1A2333', marginRight: 8 }]}
+                  onPress={() => setCustomModal((prev) => ({ ...prev, visible: false }))}>
+                  <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cancelar</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                style={[styles.modalBtnBase, { backgroundColor: '#2EF07E' }]}
+                onPress={() => {
+                  const action = customModal.onConfirm;
+                  setCustomModal((prev) => ({ ...prev, visible: false }));
+                  if (action && typeof action === 'function') action();
+                }}>
+                <Text style={{ color: '#0B111E', fontWeight: '700' }}>{customModal.confirmText}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL CALENTAMIENTO */}
+      <Modal visible={showWarmupModal} transparent={true} animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContentBox}>
+            <MaterialCommunityIcons name="lightning-bolt" size={44} color="#2EF07E" />
+            <Text style={styles.modalTitleText}>Calentamiento Preventivo</Text>
+            <Text style={styles.modalBodyText}>
+              5 a 10 minutos de movilidad articular elevan la temperatura de tus músculos y reducen en un 80% el riesgo de contracturas.
+            </Text>
+            <TouchableOpacity
+              style={[styles.modalBtnBase, { backgroundColor: '#2EF07E', width: '100%' }]}
+              onPress={() => setShowWarmupModal(false)}>
+              <Text style={{ color: '#0B111E', fontWeight: '700' }}>¡Listo para entrenar!</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* MODAL CREAR EJERCICIO */}
+      <Modal visible={showAddLibraryModal} transparent={true} animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContentBox}>
+            <Text style={styles.modalTitleText}>Crear Ejercicio</Text>
+            <Text style={styles.modalBodyText}>Añade un ejercicio personalizado a tu plan de entrenamiento.</Text>
+
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Nombre del ejercicio"
+              placeholderTextColor="#64748B"
+              value={newExTitle}
+              onChangeText={setNewExTitle}
+            />
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Grupo muscular (ej. Hombros)"
+              placeholderTextColor="#64748B"
+              value={newExFocus}
+              onChangeText={setNewExFocus}
+            />
+            <TextInput
+              style={styles.modalInput}
+              placeholder="Minutos estimados (ej. 30)"
+              placeholderTextColor="#64748B"
+              keyboardType="numeric"
+              value={newExMinutes}
+              onChangeText={setNewExMinutes}
+            />
+
+            <View style={{ flexDirection: 'row', width: '100%', marginTop: 8 }}>
+              <TouchableOpacity
+                style={[styles.modalBtnBase, { backgroundColor: '#1A2333', marginRight: 8 }]}
+                onPress={() => setShowAddLibraryModal(false)}>
+                <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtnBase, { backgroundColor: '#2EF07E' }]}
+                onPress={handleAddNewExerciseToLibrary}>
+                <Text style={{ color: '#0B111E', fontWeight: '700' }}>Guardar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* BARRA DE NAVEGACIÓN INFERIOR (Estilo Imagen 1 Oscura) */}
+      <View style={styles.bottomTabBar}>
+        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Inicio')}>
+          <Ionicons
+            name={activeNav === 'Inicio' ? 'home' : 'home-outline'}
+            size={22}
+            color={activeNav === 'Inicio' ? '#2EF07E' : '#64748B'}
+          />
+          <Text style={[styles.tabBarLabel, activeNav === 'Inicio' && styles.tabBarLabelActive]}>
+            Inicio
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Rutinas')}>
+          <MaterialCommunityIcons
+            name={activeNav === 'Rutinas' ? 'dumbbell' : 'dumbbell'}
+            size={22}
+            color={activeNav === 'Rutinas' ? '#2EF07E' : '#64748B'}
+          />
+          <Text style={[styles.tabBarLabel, activeNav === 'Rutinas' && styles.tabBarLabelActive]}>
+            Rutinas
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Dieta')}>
+          <MaterialCommunityIcons
+            name={activeNav === 'Dieta' ? 'silverware-fork-knife' : 'silverware-fork-knife'}
+            size={22}
+            color={activeNav === 'Dieta' ? '#2EF07E' : '#64748B'}
+          />
+          <Text style={[styles.tabBarLabel, activeNav === 'Dieta' && styles.tabBarLabelActive]}>
+            Dieta
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Perfil')}>
+          <Ionicons
+            name={activeNav === 'Perfil' ? 'person' : 'person-outline'}
+            size={22}
+            color={activeNav === 'Perfil' ? '#2EF07E' : '#64748B'}
+          />
+          <Text style={[styles.tabBarLabel, activeNav === 'Perfil' && styles.tabBarLabelActive]}>
+            Perfil
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+// ------------------------------------------------------------------
+// ESTILOS: TEMA OSCURO PROFUNDO (PALETA DE LA IMAGEN 1)
+// ------------------------------------------------------------------
+const styles = StyleSheet.create({
+  mainContainer: {
+    flex: 1,
+    backgroundColor: '#0B111E', // Fondo azul medianoche muy oscuro
+  },
+  contentArea: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 54,
+  },
+
+  // Encabezados
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  eyebrowText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#7E8B9F',
+    letterSpacing: 1.2,
+    marginBottom: 4,
+  },
+  headerTitleLarge: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: -0.5,
+  },
+  headerIconBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#121A2C',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    position: 'relative',
+  },
+  notificationDot: {
+    position: 'absolute',
+    top: 10,
+    right: 11,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#2EF07E',
+  },
+
+  // Tarjetas oscuras principales
+  darkCard: {
+    backgroundColor: '#121A2C',
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    marginBottom: 16,
+  },
+  cardTwoColumns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  cardCategoryText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#7E8B9F',
+    letterSpacing: 1,
+    marginBottom: 6,
+  },
+  cardMainHeading: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  cardSubtitle: {
+    fontSize: 12,
+    color: '#7E8B9F',
+    marginBottom: 14,
+  },
+  capacityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(46, 240, 126, 0.1)',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 20,
+    marginBottom: 10,
+  },
+  pillGreenDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#2EF07E',
+    marginRight: 6,
+  },
+  pillGreenText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#2EF07E',
+  },
+  liveCountText: {
+    fontSize: 11,
+    color: '#7E8B9F',
+  },
+  mutedDot: {
+    color: '#2EF07E',
+    fontWeight: 'bold',
+  },
+
+  // Anillo de Ocupación
+  circleProgressWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circleProgressRing: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    borderWidth: 5,
+    borderColor: '#2EF07E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0D1424',
+  },
+  circlePercentNumber: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  circlePercentLabel: {
+    fontSize: 9,
+    color: '#7E8B9F',
+    marginTop: -2,
+  },
+
+  // Botón Verde Neón: Mostrar QR
+  neonQrButton: {
+    backgroundColor: '#2EF07E',
+    borderRadius: 18,
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  neonQrContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  neonQrText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0B111E',
+  },
+
+  // Fila de 2 Tarjetas (Calentar & Agua)
+  twoCardsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  squareCard: {
+    flex: 1,
+    backgroundColor: '#121A2C',
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    marginRight: 8,
+  },
+  squareCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 18,
+  },
+  subtleIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: 'rgba(46, 240, 126, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  circlePlusBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#2EF07E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  squareCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 2,
+  },
+  squareCardSub: {
+    fontSize: 12,
+    color: '#7E8B9F',
+  },
+
+  // Tarjeta Motivación
+  darkCardMotivation: {
+    backgroundColor: '#121A2C',
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    marginBottom: 20,
+  },
+  motivationHeading: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginVertical: 4,
+    lineHeight: 22,
+  },
+  motivationSub: {
+    fontSize: 11,
+    color: '#7E8B9F',
+    marginTop: 2,
+  },
+  lightningCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(46, 240, 126, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  progressBarTrack: {
+    height: 6,
+    backgroundColor: '#1C273C',
+    borderRadius: 3,
+    marginTop: 16,
+    overflow: 'hidden',
+  },
+  progressBarFill: {
+    height: '100%',
+    backgroundColor: '#2EF07E',
+    borderRadius: 3,
+  },
+
+  // RUTINAS: Tabs Cápsula
+  capsuleTabsContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#121A2C',
+    borderRadius: 25,
+    padding: 4,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+  },
+  capsuleTab: {
+    flex: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+    borderRadius: 20,
+  },
+  capsuleTabActive: {
+    backgroundColor: '#2EF07E',
+  },
+  capsuleTabText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#7E8B9F',
+  },
+  capsuleTabTextActive: {
+    color: '#0B111E',
+    fontWeight: '800',
+  },
+  weekBadge: {
+    backgroundColor: '#121A2C',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+  },
+  weekBadgeText: {
+    fontSize: 11,
+    color: '#2EF07E',
+    fontWeight: '700',
+  },
+  sessionBannerCard: {
+    backgroundColor: '#121A2C',
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  sessionBannerTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  sessionBannerSub: {
+    fontSize: 12,
+    color: '#7E8B9F',
+    marginTop: 4,
+  },
+  clockIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(46, 240, 126, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+    marginTop: 4,
+  },
+  sectionTitleDark: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  sectionCountText: {
+    fontSize: 12,
+    color: '#7E8B9F',
+  },
+
+  // Tarjeta Ejercicio
+  exerciseCardItem: {
+    backgroundColor: '#121A2C',
+    borderRadius: 20,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  exerciseImageThumb: {
+    width: 72,
+    height: 72,
+    borderRadius: 14,
+    backgroundColor: '#1A2333',
+  },
+  exerciseInfoContainer: {
+    flex: 1,
+    marginLeft: 14,
+  },
+  exerciseCategoryCode: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#7E8B9F',
+    letterSpacing: 0.8,
+  },
+  exerciseMainName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  exerciseSeriesReps: {
+    fontSize: 12,
+    color: '#7E8B9F',
+    marginTop: 2,
+  },
+  exerciseActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+  },
+  exerciseStartBtn: {
+    backgroundColor: '#2EF07E',
+    borderRadius: 10,
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  exerciseStartBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0B111E',
+  },
+  exerciseRestTime: {
+    fontSize: 11,
+    color: '#64748B',
+  },
+  finishWorkoutNeonBtn: {
+    backgroundColor: '#2EF07E',
+    borderRadius: 16,
+    paddingVertical: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+    marginBottom: 20,
+  },
+  finishWorkoutNeonBtnText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0B111E',
+  },
+  neonSecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#2EF07E',
+    borderRadius: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+    backgroundColor: 'rgba(46, 240, 126, 0.05)',
+  },
+  neonSecondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2EF07E',
+  },
+  weekPlanRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1A2333',
+  },
+
+  // DIETA
+  pillGreenMini: {
+    backgroundColor: 'rgba(46, 240, 126, 0.12)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  pillGreenMiniText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#2EF07E',
+  },
+  caloriesNumberRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    marginTop: 10,
+  },
+  caloriesGiantNumber: {
+    fontSize: 34,
+    fontWeight: '900',
+    color: '#FFFFFF',
+    letterSpacing: -1,
+  },
+  caloriesTotalGoalText: {
+    fontSize: 14,
+    color: '#7E8B9F',
+    marginLeft: 6,
+  },
+  caloriesRemainingGoalText: {
+    fontSize: 11,
+    color: '#2EF07E',
+    marginTop: 10,
+    fontWeight: '600',
+  },
+  macroBarsContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 18,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#1A2333',
+  },
+  macroCol: {
+    flex: 1,
+  },
+  macroColorDotRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  macroBarIndicator: {
+    width: 14,
+    height: 4,
+    borderRadius: 2,
+    marginRight: 6,
+  },
+  macroLabelText: {
+    fontSize: 11,
+    color: '#7E8B9F',
+  },
+  macroCurrentValue: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  macroGoalValue: {
+    fontSize: 11,
+    color: '#64748B',
+  },
+
+  // Comidas
+  mealCardItem: {
+    backgroundColor: '#121A2C',
+    borderRadius: 20,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  mealThumb: {
+    width: 64,
+    height: 64,
+    borderRadius: 14,
+    backgroundColor: '#1A2333',
+  },
+  mealTextWrapper: {
+    flex: 1,
+    marginLeft: 14,
+  },
+  mealTitleBold: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  mealDescription: {
+    fontSize: 12,
+    color: '#7E8B9F',
+    marginTop: 2,
+  },
+  mealCaloriesMeta: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 4,
+  },
+  checkCircleBtn: {
+    padding: 4,
+  },
+
+  // PERFIL
+  profileAvatarHero: {
+    alignItems: 'center',
+    marginVertical: 16,
+  },
+  avatarGlowCircle: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    borderWidth: 2.5,
+    borderColor: '#2EF07E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    marginBottom: 12,
+  },
+  avatarImgReal: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+  },
+  avatarDefaultPlaceholder: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    backgroundColor: '#121A2C',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pencilEditBadge: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#2EF07E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#0B111E',
+  },
+  profileHeroName: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  profileHeroSub: {
+    fontSize: 12,
+    color: '#7E8B9F',
+    marginTop: 2,
+  },
+
+  profileStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 20,
+  },
+  profileStatBox: {
+    flex: 1,
+    backgroundColor: '#121A2C',
+    borderRadius: 18,
+    paddingVertical: 16,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    marginHorizontal: 4,
+  },
+  profileStatNumber: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
+  profileStatSubLabel: {
+    fontSize: 11,
+    color: '#7E8B9F',
+    marginTop: 4,
+  },
+
+  personalDataContainer: {
+    backgroundColor: '#121A2C',
+    borderRadius: 24,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    marginBottom: 16,
+  },
+  personalDataTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  personalDataSub: {
+    fontSize: 12,
+    color: '#7E8B9F',
+    marginBottom: 16,
+    marginTop: 2,
+  },
+  darkInputLabel: {
+    fontSize: 12,
+    color: '#7E8B9F',
+    marginBottom: 6,
+  },
+  darkInputRowWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0D1424',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    paddingHorizontal: 14,
+    height: 48,
+    marginBottom: 16,
+  },
+  darkTextInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  threeInputsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 20,
+  },
+  statInputBox: {
+    flex: 1,
+    backgroundColor: '#0D1424',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    padding: 10,
+    marginHorizontal: 3,
+  },
+  statInputTopLabel: {
+    fontSize: 10,
+    color: '#7E8B9F',
+    marginBottom: 4,
+  },
+  statInputValueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+  },
+  statInnerInput: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+    minWidth: 28,
+  },
+  statUnitText: {
+    color: '#7E8B9F',
+    fontSize: 11,
+    marginLeft: 3,
+  },
+  neonSaveButton: {
+    backgroundColor: '#2EF07E',
+    borderRadius: 16,
+    paddingVertical: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  neonSaveButtonText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0B111E',
+  },
+  securityLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 14,
+  },
+  securityLegendText: {
+    fontSize: 11,
+    color: '#64748B',
+  },
+  darkLogoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    borderRadius: 14,
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+  },
+  darkLogoutBtnText: {
+    color: '#EF4444',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+
+  // QR Modal
+  qrCodeDarkWrapper: {
+    backgroundColor: '#FFFFFF',
+    padding: 18,
+    borderRadius: 20,
+    marginVertical: 12,
+  },
+  validAccessPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(46, 240, 126, 0.1)',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(46, 240, 126, 0.2)',
+  },
+
+  // Modales overlay
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContentBox: {
+    backgroundColor: '#121A2C',
+    borderRadius: 24,
+    padding: 24,
+    width: '100%',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#1D273C',
+  },
+  modalTitleText: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 12,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  modalBodyText: {
+    fontSize: 13,
+    color: '#7E8B9F',
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 20,
+  },
+  modalBtnBase: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalInput: {
+    width: '100%',
+    backgroundColor: '#0D1424',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#1D273C',
+    color: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 14,
+    marginBottom: 10,
+  },
+
+  // BARRA INFERIOR (BOTTOM TAB BAR)
+  bottomTabBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    backgroundColor: '#070C16',
+    borderTopWidth: 1,
+    borderTopColor: '#141D2F',
+    position: 'absolute',
+    bottom: 0,
+    width: '100%',
+    paddingBottom: 22,
+    paddingTop: 10,
+  },
+  tabBarItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+    minWidth: 64,
+  },
+  tabBarLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#64748B',
+    marginTop: 4,
+  },
+  tabBarLabelActive: {
+    color: '#2EF07E',
+    fontWeight: '800',
+  },
+});
