@@ -206,11 +206,7 @@ export default function FitLifeApp() {
   const [customExercisesList, setCustomExercisesList] = useState<CustomExercise[]>([]);
 
   // Comidas completadas
-  const [completedMeals, setCompletedMeals] = useState<{
-    desayuno: boolean;
-    almuerzo: boolean;
-    cena: boolean;
-  }>({
+  const [completedMeals, setCompletedMeals] = useState<Record<string, boolean>>({
     desayuno: true,
     almuerzo: false,
     cena: false,
@@ -437,8 +433,8 @@ export default function FitLifeApp() {
   const targetCarbsGrams = 230;
   const targetFatGrams = 60;
 
-  const toggleMealCompleted = async (mealKey: 'desayuno' | 'almuerzo' | 'cena') => {
-    const updated = { ...completedMeals, [mealKey]: !completedMeals[mealKey] };
+  const toggleMealCompleted = async (mealKey: string) => {
+    const updated: Record<string, boolean> = { ...completedMeals, [mealKey]: !completedMeals[mealKey] };
     setCompletedMeals(updated);
     if (currentAccount) {
       await updateCurrentUserProgress(currentAccount.id, { completedMeals: updated });
