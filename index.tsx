@@ -1,22 +1,30 @@
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-// Servicios de almacenamiento local y tipos
+// Módulos y componentes divididos por carpetas
+import { MuscleFatCalculator } from '@/components/MuscleFatCalculator';
+import { QrStatusModal } from '@/components/QrStatusModal';
+import { WarmupInteractiveModal } from '@/components/WarmupInteractiveModal';
+import { WeeklyCalendarScheduler } from '@/components/WeeklyCalendarScheduler';
+import { getOmsMealRecipes, getOmsRoutineExercises, OmsExercise } from '@/data/omsRecommendations';
 import {
   addCustomExercise,
   addCustomMeal,
@@ -27,6 +35,7 @@ import {
   logoutAccount,
   updateCurrentUserProfile,
   updateCurrentUserProgress,
+  updateUserPassword,
 } from '@/services/storage';
 import {
   BodyComposition,
@@ -35,203 +44,63 @@ import {
   Gender,
   MealRecipe,
   MembershipTier,
+  ThemeMode,
   UserAccount,
 } from '@/types/auth';
-import { validateUserName } from '@/utils/security';
+import { calculateOmsNutritionTargets } from '@/utils/healthCalculations';
+import { validatePassword, validateUserName } from '@/utils/security';
 
-// ============================================================================
-// BLOQUE 1: CONSTANTES & DATOS PREDEFINIDOS
-// ============================================================================
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-// 1. Exactamente 5 ejercicios estructurados para la rutina de "Hoy"
-const INITIAL_TODAY_EXERCISES = [
-  {
-    id: 'ex-1',
-    code: '01 / PECHO · FUERZA',
-    title: 'Press de banca plano',
-    details: '4 series | 10 reps | 90s descanso',
-    targetMuscle: 'Pectoral mayor y tríceps',
-    instructions:
-      'Acuéstate sobre el banco con los pies firmes en el suelo. Baja la barra de forma controlada hacia la parte media del pecho y empuja con fuerza hacia arriba sin bloquear bruscamente los codos.',
-    restSeconds: 60,
-    image: 'https://images.unsplash.com/photo-1571019614242-c5c5dee9f50b?q=80&w=350&auto=format&fit=crop',
-    completed: false,
-  },
-  {
-    id: 'ex-2',
-    code: '02 / ESPALDA · CONTROL',
-    title: 'Remo con mancuerna a una mano',
-    details: '4 series | 12 reps | 60s descanso',
-    targetMuscle: 'Dorsal ancho y romboides',
-    instructions:
-      'Apoya una rodilla y mano en el banco plano. Mantén la espalda recta y tira de la mancuerna hacia tu cadera apretando la escápula. Baja suavemente sintiendo la extensión.',
-    restSeconds: 60,
-    image: 'https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e?q=80&w=350&auto=format&fit=crop',
-    completed: false,
-  },
-  {
-    id: 'ex-3',
-    code: '03 / PIERNAS · POTENCIA',
-    title: 'Prensa inclinada a 45°',
-    details: '4 series | 12 reps | 75s descanso',
-    targetMuscle: 'Cuádriceps, glúteos y femoral',
-    instructions:
-      'Coloca los pies al ancho de los hombros en la plataforma. Destraba los seguros y desciende flexionando las rodillas a 90°. Empuja con los talones sin despegar la espalda baja del respaldo.',
-    restSeconds: 75,
-    image: 'https://images.unsplash.com/photo-1574680096145-d05b474e2155?q=80&w=350&auto=format&fit=crop',
-    completed: false,
-  },
-  {
-    id: 'ex-4',
-    code: '04 / HOMBROS · ESTABILIDAD',
-    title: 'Press militar sentado con mancuernas',
-    details: '3 series | 10 reps | 60s descanso',
-    targetMuscle: 'Deltoides anterior y lateral',
-    instructions:
-      'Siéntate en un banco con respaldo a 90°. Eleva las mancuernas a la altura de los hombros con las palmas al frente y empuja verticalmente hasta casi extender los brazos.',
-    restSeconds: 60,
-    image: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=350&auto=format&fit=crop',
-    completed: false,
-  },
-  {
-    id: 'ex-5',
-    code: '05 / BRAZOS · DEFINICIÓN',
-    title: 'Curl de bíceps alterno con supinación',
-    details: '3 series | 12 reps | 45s descanso',
-    targetMuscle: 'Bíceps braquial',
-    instructions:
-      'De pie con una mancuerna en cada mano. Sube una mancuerna girando la muñeca hacia afuera en la parte superior para maximizar la contracción del bíceps.',
-    restSeconds: 45,
-    image: 'https://images.unsplash.com/photo-1583454110551-21f2fa2afe61?q=80&w=350&auto=format&fit=crop',
-    completed: false,
-  },
-];
-
-type TodayExerciseItem = (typeof INITIAL_TODAY_EXERCISES)[0];
-
-// 2. Recetas con comida real detallada y sus macros (Foto real de desayuno saludable)
-const INITIAL_MEAL_RECIPES: Record<string, MealRecipe> = {
-  desayuno: {
-    id: 'desayuno',
-    title: 'Desayuno Saludable & Energético',
-    subtitle: 'Tostadas integrales con aguacate, huevo pochado y fruta',
-    time: '08:30',
-    calories: 490,
-    protein: 26,
-    carbs: 52,
-    fat: 16,
-    image: 'https://images.unsplash.com/photo-1525351484163-7529414344d8?q=80&w=600&auto=format&fit=crop',
-    ingredients: [
-      '2 rebanadas de pan 100% integral de masa madre',
-      '1/2 aguacate maduro machacado con limón',
-      '2 huevos de campo pochados o a la plancha',
-      'Puñado de tomates cherry y semillas de sésamo',
-      '1 taza de frutos rojos frescos de temporada',
-    ],
-    steps: [
-      'Tuesta las rebanadas de pan integral hasta que queden crujientes.',
-      'Unta el aguacate sazonado con unas gotas de limón, sal marina y pimienta.',
-      'Coloca los huevos pochados encima y decora con semillas y tomates cherry.',
-      'Acompaña con el tazón de frutos rojos frescos.',
-    ],
-    category: 'desayuno',
-  },
-  almuerzo: {
-    id: 'almuerzo',
-    title: 'Almuerzo Proteico Completo',
-    subtitle: 'Pechuga a la plancha con quinoa y vegetales al vapor',
-    time: '14:00',
-    calories: 680,
-    protein: 50,
-    carbs: 68,
-    fat: 16,
-    image: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=600&auto=format&fit=crop',
-    ingredients: [
-      '180 g de pechuga de pollo marinada con finas hierbas',
-      '1 taza de quinoa cocida al vapor',
-      '1 taza de brócoli, calabacín y zanahoria baby al vapor',
-      '1 cucharadita de aceite de oliva extra virgen',
-    ],
-    steps: [
-      'Cocina la pechuga a la plancha con unas gotas de aceite de oliva durante 4 minutos por lado.',
-      'Calienta la quinoa cocida y sirve como cama en el plato.',
-      'Acompaña con los vegetales al vapor y baña con un toque de limón.',
-    ],
-    category: 'almuerzo',
-  },
-  cena: {
-    id: 'cena',
-    title: 'Cena Ligera y Reparadora',
-    subtitle: 'Filete de salmón fresco con espárragos grillados y ensalada',
-    time: '20:30',
-    calories: 470,
-    protein: 38,
-    carbs: 20,
-    fat: 22,
-    image: 'https://images.unsplash.com/photo-1467003909585-2f8a72700288?q=80&w=600&auto=format&fit=crop',
-    ingredients: [
-      '160 g de filete de salmón fresco',
-      '8 espárragos verdes frescos al grill',
-      '1 taza de espinacas baby y arúgula fresca',
-      'Jugo de 1/2 limón y sal rosada al gusto',
-      '1 cucharadita de semillas de ajonjolí',
-    ],
-    steps: [
-      'Sazona el salmón con limón y sal rosada. Cocina a la plancha 3 minutos por lado.',
-      'Saltea los espárragos con un toque de aceite de oliva hasta que estén tiernos.',
-      'Sirve sobre la cama de hojas verdes y espolvorea ajonjolí por encima.',
-    ],
-    category: 'cena',
-  },
+// Costos oficiales de membresías
+const MEMBERSHIP_PRICING: Record<MembershipTier, { cost: string; desc: string }> = {
+  Básico: { cost: '$399 MXN / mes', desc: 'Acceso a sala de musculación y vestuarios estándar.' },
+  Intermedio: { cost: '$599 MXN / mes', desc: 'Acceso total + clases grupales + hidratación libre.' },
+  Pro: { cost: '$899 MXN / mes', desc: 'Acceso VIP + casillero privado + toallas + asesoría nutricional.' },
 };
 
-// 3. Plan semanal de 5 días claramente estructurado
-const WEEKLY_5_DAYS_PLAN = [
-  { day: 'Lunes', focus: 'Pecho & Tríceps', icon: 'dumbbell' as const, detail: 'Press de banca | Fondos | 45 min' },
-  { day: 'Martes', focus: 'Espalda & Bíceps', icon: 'weight-lifter' as const, detail: 'Remo | Dominadas | 50 min' },
-  { day: 'Miércoles', focus: 'Piernas & Glúteos', icon: 'run-fast' as const, detail: 'Prensa | Sentadilla | 55 min' },
-  { day: 'Jueves', focus: 'Hombros & Core', icon: 'shield-account' as const, detail: 'Press militar | Planchas | 40 min' },
-  { day: 'Viernes', focus: 'Full Body & Funcional', icon: 'fire' as const, detail: 'Circuito metabólico | 45 min' },
-];
-
-// Función para fecha dinámica del encabezado en español
-function getFormattedTodayHeader(): string {
-  const days = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
-  const months = [
-    'ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
-    'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE',
-  ];
-  const now = new Date();
-  return `${days[now.getDay()]}, ${now.getDate()} DE ${months[now.getMonth()]}`;
-}
-
-// ============================================================================
-// BLOQUE 2: COMPONENTE PRINCIPAL Y ESTADOS
-// ============================================================================
 export default function FitLifeApp() {
   // Estado de usuario y sesión
   const [currentAccount, setCurrentAccount] = useState<UserAccount | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [activeNav, setActiveNav] = useState<'Inicio' | 'Rutinas' | 'Dieta' | 'Perfil'>('Inicio');
 
+  // Tema Claro / Oscuro dinámico
+  const [themeMode, setThemeMode] = useState<ThemeMode>('dark');
+  const isDark = themeMode === 'dark';
+
+  const colors = useMemo(
+    () => ({
+      bg: isDark ? '#10151B' : '#F3F6F2',
+      card: isDark ? '#1A222A' : '#FBFCF9',
+      border: isDark ? '#2A3540' : '#DCE5DA',
+      input: isDark ? '#26313B' : '#E9EFE8',
+      accent: '#A3E635',
+      textMain: isDark ? '#E8EEE9' : '#243128',
+      textSec: isDark ? '#AAB8AF' : '#56665A',
+      textMuted: isDark ? '#809087' : '#718074',
+      danger: '#EF4444',
+      chip: isDark ? '#222D36' : '#E3EBE1',
+    }),
+    [isDark]
+  );
+
   // Datos personales del perfil
   const [userName, setUserName] = useState('');
   const [userAge, setUserAge] = useState('28');
   const [userWeight, setUserWeight] = useState('75');
   const [userHeight, setUserHeight] = useState('178');
-  const [targetDays, setTargetDays] = useState('5');
-  const [targetWeeks, setTargetWeeks] = useState('4');
+  const [userGender, setUserGender] = useState<Gender>('Hombre');
+  const [userPronouns, setUserPronouns] = useState('Él');
+  const [fitnessGoal, setFitnessGoal] = useState<FitnessGoal>('Aumentar masa');
   const [membershipTier, setMembershipTier] = useState<MembershipTier>('Básico');
   const [profileImage, setProfileImage] = useState<string | null>(null);
-  const [memberSince, setMemberSince] = useState('noviembre de 2026');
+  const [memberSince, setMemberSince] = useState('');
 
-  // PETICIÓN 2: Género del usuario (Hombre, Mujer, Otro)
-  const [userGender, setUserGender] = useState<Gender>('Hombre');
+  // Estado del botón de guardar datos personales
+  const [profileSaveStatus, setProfileSaveStatus] = useState<'normal' | 'saved'>('normal');
 
-  // PETICIÓN 4: Objetivo del usuario ('Aumentar masa' | 'Adelgazar' | 'Ganar fuerza')
-  const [fitnessGoal, setFitnessGoal] = useState<FitnessGoal>('Aumentar masa');
-
-  // PETICIÓN 3: Composición Física (Crecimiento de Músculo vs Grasa)
+  // Composición Física
   const [bodyComposition, setBodyComposition] = useState<BodyComposition>({
     muscleKg: 35.0,
     fatPercentage: 17.5,
@@ -245,60 +114,71 @@ export default function FitLifeApp() {
   const [waterMilliliters, setWaterMilliliters] = useState(1500);
   const [lastWorkoutDate, setLastWorkoutDate] = useState<string | null>(null);
 
-  // Simulación de aforo en tiempo real (45% a 75%)
+  // Aforo en vivo simulado
   const [occupancyPercent, setOccupancyPercent] = useState(58);
   const TOTAL_GYM_CAPACITY = 80;
 
   // Rutinas y ejercicios
   const [activeRoutineTab, setActiveRoutineTab] = useState<'Hoy' | 'Semana' | 'Biblioteca'>('Hoy');
-  const [todayExercises, setTodayExercises] = useState(INITIAL_TODAY_EXERCISES);
+  const [routineExercises, setRoutineExercises] = useState<OmsExercise[]>([]);
   const [customExercisesList, setCustomExercisesList] = useState<CustomExercise[]>([]);
 
   // Comidas y recetas
   const [customMealsList, setCustomMealsList] = useState<MealRecipe[]>([]);
-  const [completedMeals, setCompletedMeals] = useState<{ [mealId: string]: boolean }>({
+  const [completedMeals, setCompletedMeals] = useState<Record<string, boolean>>({
     desayuno: true,
     almuerzo: false,
     cena: false,
   });
 
-  // Modales
-  const [showQrModal, setShowQrModal] = useState(false);
-  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  // MODALES
+  const [showQrStatusModal, setShowQrStatusModal] = useState(false);
   const [showWarmupModal, setShowWarmupModal] = useState(false);
-  const [showMealModal, setShowMealModal] = useState<MealRecipe | null>(null);
+  const [showCalculatorModal, setShowCalculatorModal] = useState(false);
+  const [showMembershipModal, setShowMembershipModal] = useState(false);
+  const [selectedTierCandidate, setSelectedTierCandidate] = useState<MembershipTier>('Básico');
+  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [showWaterConfirmModal, setShowWaterConfirmModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [showAddMealModal, setShowAddMealModal] = useState(false);
   const [showAddLibraryModal, setShowAddLibraryModal] = useState(false);
   const [showAvatarPickerModal, setShowAvatarPickerModal] = useState(false);
-  const [showCompositionModal, setShowCompositionModal] = useState(false);
-  const [activeExerciseModal, setActiveExerciseModal] = useState<TodayExerciseItem | null>(null);
+  const [showMealDetailModal, setShowMealDetailModal] = useState<MealRecipe | null>(null);
+
+  // Temporizador de descanso
+  const [activeExerciseModal, setActiveExerciseModal] = useState<{ id: string; title: string; code: string; image: string; details: string; instructions: string; restSeconds: number } | null>(null);
   const [exerciseTimer, setExerciseTimer] = useState(60);
   const [isTimerRunning, setIsTimerRunning] = useState(false);
 
-  // Formulario nuevo ejercicio personalizado
+  // Formulario nuevo ejercicio
   const [newExTitle, setNewExTitle] = useState('');
   const [newExFocus, setNewExFocus] = useState('Fuerza');
+  const [newExSets, setNewExSets] = useState('4');
+  const [newExReps, setNewExReps] = useState('10 - 12 reps');
+  const [newExIsSuperset, setNewExIsSuperset] = useState(false);
   const [newExMinutes, setNewExMinutes] = useState('30');
   const [newExDescription, setNewExDescription] = useState('');
   const [newExImageUri, setNewExImageUri] = useState<string | null>(null);
 
-  // Formulario nueva comida personalizada
+  // Formulario nueva comida con foto (Cámara / Galería)
   const [newMealTitle, setNewMealTitle] = useState('');
   const [newMealSubtitle, setNewMealSubtitle] = useState('');
   const [newMealCategory, setNewMealCategory] = useState<'desayuno' | 'almuerzo' | 'cena' | 'snack'>('desayuno');
-  const [newMealCalories, setNewMealCalories] = useState('350');
-  const [newMealProtein, setNewMealProtein] = useState('25');
-  const [newMealCarbs, setNewMealCarbs] = useState('30');
-  const [newMealFat, setNewMealFat] = useState('10');
+  const [newMealCalories, setNewMealCalories] = useState('400');
+  const [newMealProtein, setNewMealProtein] = useState('30');
+  const [newMealCarbs, setNewMealCarbs] = useState('40');
+  const [newMealFat, setNewMealFat] = useState('12');
+  const [newMealImage, setNewMealImage] = useState<string | null>(null);
   const [newMealIngredients, setNewMealIngredients] = useState('');
   const [newMealSteps, setNewMealSteps] = useState('');
 
-  // Formulario composición física
-  const [inputMuscleKg, setInputMuscleKg] = useState('35.0');
-  const [inputFatPercentage, setInputFatPercentage] = useState('17.5');
-  const [inputCompFocus, setInputCompFocus] = useState<'Músculo' | 'Grasa' | 'Recomposición'>('Músculo');
+  // Formulario cambio de contraseña
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
 
-  // Modal de confirmación genérica
+  // Alerta genérica
   const [alertModal, setAlertModal] = useState<{
     visible: boolean;
     title: string;
@@ -315,48 +195,34 @@ export default function FitLifeApp() {
     icon: 'information',
     iconColor: '#A3E635',
     onConfirm: null,
-    confirmText: 'Aceptar',
+    confirmText: 'Confirmar',
     showCancel: false,
   });
 
-  // ============================================================================
-  // BLOQUE 3: HOOKS REACT & CICLO DE VIDA
-  // ============================================================================
+  const getTodayDateString = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  };
+  const [todayIsoDate, setTodayIsoDate] = useState(getTodayDateString);
+
+  // Fecha actual dinámica y sincronizada con el dispositivo
+  const currentDateFormatted = useMemo(() => {
+    const days = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
+    const months = [
+      'ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
+      'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE',
+    ];
+    const now = new Date(`${todayIsoDate}T12:00:00`);
+    return `${days[now.getDay()]}, ${now.getDate()} DE ${months[now.getMonth()]}`;
+  }, [todayIsoDate]);
+
+  // Actualiza el día local aunque la app permanezca abierta al cruzar medianoche.
   useEffect(() => {
-    loadUserData();
+    const interval = setInterval(() => setTodayIsoDate(getTodayDateString()), 30_000);
+    return () => clearInterval(interval);
   }, []);
 
-  // Simulación de aforo en tiempo real (cada 6s)
-  useEffect(() => {
-    const aforoInterval = setInterval(() => {
-      setOccupancyPercent((prev) => {
-        const delta = Math.floor(Math.random() * 8) - 3;
-        const next = prev + delta;
-        if (next < 45) return 47;
-        if (next > 75) return 73;
-        return next;
-      });
-    }, 6000);
-
-    return () => clearInterval(aforoInterval);
-  }, []);
-
-  // Temporizador para el ejercicio activo
-  useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null;
-    if (isTimerRunning && exerciseTimer > 0) {
-      interval = setInterval(() => {
-        setExerciseTimer((prev) => prev - 1);
-      }, 1000);
-    } else if (exerciseTimer === 0) {
-      setIsTimerRunning(false);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isTimerRunning, exerciseTimer]);
-
-  const loadUserData = async () => {
+  async function loadUserData() {
     try {
       const user = await getCurrentUser();
       if (!user) {
@@ -366,70 +232,105 @@ export default function FitLifeApp() {
       }
 
       setCurrentAccount(user);
-      if (user.profile.name) setUserName(user.profile.name);
-      if (user.profile.age) setUserAge(user.profile.age);
-      if (user.profile.weight) setUserWeight(user.profile.weight);
-      if (user.profile.height) setUserHeight(user.profile.height);
-      if (user.profile.targetDays) setTargetDays(user.profile.targetDays);
-      if (user.profile.targetWeeks) setTargetWeeks(user.profile.targetWeeks);
-      if (user.profile.membershipTier) setMembershipTier(user.profile.membershipTier);
-      if (user.profile.avatarUri) setProfileImage(user.profile.avatarUri);
-      if (user.profile.gender) setUserGender(user.profile.gender);
-      if (user.profile.fitnessGoal) setFitnessGoal(user.profile.fitnessGoal);
+      setUserName(user.profile.name);
+      setUserAge(user.profile.age || '28');
+      setUserWeight(user.profile.weight || '75');
+      setUserHeight(user.profile.height || '178');
+      setUserGender(user.profile.gender || 'Hombre');
+      setUserPronouns(user.profile.pronouns || (user.profile.gender === 'Mujer' ? 'Ella' : 'Él'));
+      setFitnessGoal(user.profile.fitnessGoal || 'Aumentar masa');
+      setMembershipTier(user.profile.membershipTier || 'Básico');
+      setSelectedTierCandidate(user.profile.membershipTier || 'Básico');
+      setProfileImage(user.profile.avatarUri || null);
+      setMemberSince(user.profile.memberSince || formatMemberSinceDate(user.createdAt));
+      if (user.profile.themeMode) setThemeMode(user.profile.themeMode);
 
       if (user.profile.bodyComposition) {
         setBodyComposition(user.profile.bodyComposition);
-        setInputMuscleKg(String(user.profile.bodyComposition.muscleKg));
-        setInputFatPercentage(String(user.profile.bodyComposition.fatPercentage));
-        setInputCompFocus(user.profile.bodyComposition.focus);
-      }
-
-      if (user.profile.memberSince) {
-        setMemberSince(user.profile.memberSince);
-      } else if (user.createdAt) {
-        setMemberSince(formatMemberSinceDate(user.createdAt));
       }
 
       if (user.progress) {
         setProgressDays(user.progress.daysCompleted ?? 3);
         setProgressMins(user.progress.minutesTrained ?? 45);
         setWaterMilliliters(user.progress.waterMilliliters ?? 1500);
-
-        const todayStr = getTodayDateString();
-        const savedDate = user.progress.lastCompletedWorkoutDate ?? null;
-        setLastWorkoutDate(savedDate);
-
-        if (savedDate === todayStr) {
-          setTodayExercises((prev) => prev.map((e) => ({ ...e, completed: true })));
-        } else {
-          setTodayExercises((prev) => prev.map((e) => ({ ...e, completed: false })));
-        }
-
-        if (user.progress.completedMeals) {
-          setCompletedMeals(user.progress.completedMeals);
-        }
+        setLastWorkoutDate(user.progress.lastCompletedWorkoutDate ?? null);
+        if (user.progress.completedMeals) setCompletedMeals(user.progress.completedMeals);
       }
 
-      const savedCustomExercises = await getCustomExercises(user.id);
-      setCustomExercisesList(savedCustomExercises);
+      // Cargar ejercicios y comidas personalizadas
+      const customEx = await getCustomExercises(user.id);
+      setCustomExercisesList(customEx);
+      const customM = await getCustomMeals(user.id);
+      setCustomMealsList(customM);
 
-      const savedCustomMeals = await getCustomMeals(user.id);
-      setCustomMealsList(savedCustomMeals);
-    } catch {
-      // Manejo seguro silencioso
-    } finally {
+      setIsInitializing(false);
+    } catch (e) {
+      console.error('Error al inicializar sesión:', e);
       setIsInitializing(false);
     }
-  };
+  }
+
+  // Carga inicial
+  useEffect(() => {
+    // La carga asíncrona hidrata el perfil desde el almacenamiento local.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadUserData();
+  }, []);
+
+  // Simulación reactiva de aforo en tiempo real (cada 6s)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setOccupancyPercent((prev) => {
+        const delta = Math.floor(Math.random() * 8) - 3;
+        const next = prev + delta;
+        if (next < 45) return 48;
+        if (next > 75) return 72;
+        return next;
+      });
+    }, 6000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Temporizador para el ejercicio activo
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval> | null = null;
+    if (isTimerRunning && exerciseTimer > 0) {
+      interval = setInterval(() => setExerciseTimer((t) => t - 1), 1000);
+    } else if (exerciseTimer === 0) {
+      // El temporizador se sincroniza con el estado del control del ejercicio.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setIsTimerRunning(false);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [isTimerRunning, exerciseTimer]);
+
+  // Actualización dinámica de ejercicios según Género y Objetivo (OMS)
+  useEffect(() => {
+    const dayNumber = Math.floor(new Date(`${todayIsoDate}T12:00:00`).getTime() / 86_400_000);
+    // Rotamos bloques diarios de 5 ejercicios; el primer bloque respeta la meta elegida.
+    const otherGoals = (['Aumentar masa', 'Adelgazar', 'Ganar fuerza'] as FitnessGoal[]).filter((goal) => goal !== fitnessGoal);
+    const dailyCatalog = [fitnessGoal, ...otherGoals].flatMap((goal) => getOmsRoutineExercises(userGender, goal));
+    const block = dayNumber % 3;
+    const omsList = dailyCatalog.slice(block * 5, block * 5 + 5);
+    // Si hoy ya se completó el entrenamiento, preservamos el check
+    if (lastWorkoutDate === todayIsoDate) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRoutineExercises(omsList.map((e) => ({ ...e, completed: true })));
+    } else {
+      setRoutineExercises(omsList);
+    }
+  }, [userGender, fitnessGoal, lastWorkoutDate, todayIsoDate]);
 
   const showAlert = (
     title: string,
     message: string,
     icon: keyof typeof MaterialCommunityIcons.glyphMap = 'information',
-    iconColor: string = '#A3E635',
+    iconColor = '#A3E635',
     onConfirm: (() => void) | null = null,
-    confirmText: string = 'Aceptar',
-    showCancel: boolean = false
+    confirmText = 'Confirmar',
+    showCancel = false
   ) => {
     setAlertModal({
       visible: true,
@@ -443,252 +344,198 @@ export default function FitLifeApp() {
     });
   };
 
-  // ============================================================================
-  // BLOQUE 4: LÓGICA DE NEGOCIO, CÁLCULOS DINÁMICOS & CONTROLADORES
-  // ============================================================================
+  // Requerimientos Nutricionales Dinámicos de la OMS
+  const targets = useMemo(() => {
+    const w = parseFloat(userWeight) || 75;
+    const h = parseFloat(userHeight) || 178;
+    const a = parseInt(userAge, 10) || 28;
+    return calculateOmsNutritionTargets(w, h, a, userGender, fitnessGoal, bodyComposition.focus);
+  }, [userWeight, userHeight, userAge, userGender, fitnessGoal, bodyComposition.focus]);
 
-  // PETICIÓN 2: Cálculos dinámicos adaptados según Género, Peso, Altura y Objetivo
-  const userW = parseFloat(userWeight) || 75;
-  const userH = parseFloat(userHeight) || 178;
-  const userA = parseInt(userAge, 10) || 28;
+  // Lista combinada de Comidas: Propuestas de la OMS + Recetas Propias del Usuario
+  const allMealsList: MealRecipe[] = useMemo(() => {
+    const omsDefaultDict = getOmsMealRecipes(userGender, fitnessGoal);
+    const defaults = Object.values(omsDefaultDict);
+    return [...defaults, ...customMealsList];
+  }, [userGender, fitnessGoal, customMealsList]);
 
-  // Tasa metabólica basal estimada (Mifflin-St Jeor)
-  let baseBmr = 10 * userW + 6.25 * userH - 5 * userA;
-  if (userGender === 'Hombre') {
-    baseBmr += 5;
-  } else if (userGender === 'Mujer') {
-    baseBmr -= 161;
-  } else {
-    baseBmr -= 78;
-  }
+  // Totales nutricionales dinámicos protegidos contra desbordes
+  const nutritionTotals = useMemo(() => {
+    let calories = 0;
+    let protein = 0;
+    let carbs = 0;
+    let fat = 0;
 
-  // TDEE con factor de actividad física
-  let calculatedTdee = Math.round(baseBmr * 1.35);
+    allMealsList.forEach((meal) => {
+      if (completedMeals[meal.id]) {
+        calories += meal.calories;
+        protein += meal.protein;
+        carbs += meal.carbs;
+        fat += meal.fat;
+      }
+    });
 
-  // Ajuste según objetivo (Aumentar masa, Adelgazar, Ganar fuerza)
-  if (fitnessGoal === 'Aumentar masa') {
-    calculatedTdee += 350;
-  } else if (fitnessGoal === 'Adelgazar') {
-    calculatedTdee -= 450;
-  } else if (fitnessGoal === 'Ganar fuerza') {
-    calculatedTdee += 100;
-  }
+    const caloriesPercent = Math.min(100, Math.max(0, Math.round((calories / targets.dailyKcal) * 100)));
 
-  const targetKcal = Math.max(1400, calculatedTdee);
+    return {
+      calories,
+      protein,
+      carbs,
+      fat,
+      caloriesPercent,
+    };
+  }, [allMealsList, completedMeals, targets]);
 
-  // Meta de agua según género y peso
-  const targetWaterLitersNumber =
-    userGender === 'Hombre'
-      ? Math.max(2.5, Math.round(((userW * 35) / 1000) * 10) / 10)
-      : userGender === 'Mujer'
-      ? Math.max(2.0, Math.round(((userW * 31) / 1000) * 10) / 10)
-      : Math.max(2.2, Math.round(((userW * 33) / 1000) * 10) / 10);
-
-  // Metas de macros dinámicos
-  const proteinFactor = fitnessGoal === 'Adelgazar' ? 2.2 : fitnessGoal === 'Aumentar masa' ? 2.0 : 1.8;
-  const targetProteinGrams = Math.round(userW * proteinFactor);
-  const targetFatGrams = Math.round((targetKcal * 0.25) / 9);
-  const targetCarbsGrams = Math.max(80, Math.round((targetKcal - (targetProteinGrams * 4 + targetFatGrams * 9)) / 4));
-
-  // Todas las comidas (Predefinidas + Personalizadas por el usuario)
-  const allMealsList: MealRecipe[] = [
-    ...Object.values(INITIAL_MEAL_RECIPES),
-    ...customMealsList,
-  ];
-
-  // Cálculo de calorías y macros activos según comidas marcadas
-  const activeCalories = allMealsList.reduce((acc, m) => (completedMeals[m.id] ? acc + m.calories : acc), 0);
-  const activeProtein = allMealsList.reduce((acc, m) => (completedMeals[m.id] ? acc + m.protein : acc), 0);
-  const activeCarbs = allMealsList.reduce((acc, m) => (completedMeals[m.id] ? acc + m.carbs : acc), 0);
-  const activeFat = allMealsList.reduce((acc, m) => (completedMeals[m.id] ? acc + m.fat : acc), 0);
-
-  const toggleMealCompleted = async (mealId: string) => {
-    const updated = { ...completedMeals, [mealId]: !completedMeals[mealId] };
-    setCompletedMeals(updated);
-    if (currentAccount) {
-      await updateCurrentUserProgress(currentAccount.id, { completedMeals: updated });
-    }
-  };
-
-  // PETICIÓN 1: Manejo de permisos y selección de fotos (Cámara / Galería)
-  const handleTakePhotoWithCamera = async () => {
+  // FOTO DE PERFIL: CÁMARA O GALERÍA
+  const handleTakePhoto = async () => {
+    setShowAvatarPickerModal(false);
     try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== 'granted') {
-        setShowAvatarPickerModal(false);
-        showAlert(
-          'Permiso de Cámara',
-          'Se requiere permiso de acceso a la cámara para tomar tu foto de perfil.',
-          'camera-off',
-          '#EF4444'
-        );
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        showAlert('Permiso Requerido', 'Se requiere acceso a la cámara.', 'camera-off', '#EF4444');
         return;
       }
-
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const uri = result.assets[0].uri;
+      const res = await ImagePicker.launchCameraAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.8 });
+      if (!res.canceled && res.assets[0]?.uri) {
+        const uri = res.assets[0].uri;
         setProfileImage(uri);
-        if (currentAccount) {
-          await updateCurrentUserProfile(currentAccount.id, { avatarUri: uri });
-        }
-        setShowAvatarPickerModal(false);
-        showAlert('Foto Actualizada', 'Tu foto de perfil se ha guardado correctamente.', 'check-circle', '#A3E635');
+        if (currentAccount) await updateCurrentUserProfile(currentAccount.id, { avatarUri: uri });
       }
-    } catch {
-      showAlert('Error', 'No se pudo abrir la cámara.', 'alert-circle', '#EF4444');
+    } catch (e) {
+      console.error(e);
     }
   };
 
   const handlePickFromGallery = async () => {
+    setShowAvatarPickerModal(false);
     try {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== 'granted') {
-        setShowAvatarPickerModal(false);
-        showAlert(
-          'Permiso de Galería',
-          'Se requiere permiso de acceso a la galería para seleccionar tu foto de perfil.',
-          'image-off',
-          '#EF4444'
-        );
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showAlert('Permiso Requerido', 'Se requiere acceso a tu galería.', 'image-off', '#EF4444');
         return;
       }
+      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8 });
+      if (!res.canceled && res.assets[0]?.uri) {
+        const uri = res.assets[0].uri;
+        setProfileImage(uri);
+        if (currentAccount) await updateCurrentUserProfile(currentAccount.id, { avatarUri: uri });
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
 
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
+  // AGREGAR FOTO A NUEVA COMIDA (CÁMARA O GALERÍA)
+  const handlePickMealPhoto = async (fromCamera: boolean) => {
+    try {
+      if (fromCamera) {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) return;
+        const res = await ImagePicker.launchCameraAsync({ allowsEditing: true, aspect: [4, 3], quality: 0.7 });
+        if (!res.canceled && res.assets[0]?.uri) setNewMealImage(res.assets[0].uri);
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) return;
+        const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [4, 3], quality: 0.7 });
+        if (!res.canceled && res.assets[0]?.uri) setNewMealImage(res.assets[0].uri);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  // CONFIRMACIÓN DE AGUA
+  const handleConfirmWater = async () => {
+    setShowWaterConfirmModal(false);
+    const updated = waterMilliliters + 250;
+    setWaterMilliliters(updated);
+    if (currentAccount) await updateCurrentUserProgress(currentAccount.id, { waterMilliliters: updated });
+  };
+
+  // MARCAR COMIDA YA CONSUMIDA
+  const toggleMealCompleted = async (mealId: string) => {
+    const updated = { ...completedMeals, [mealId]: !completedMeals[mealId] };
+    setCompletedMeals(updated);
+    if (currentAccount) await updateCurrentUserProgress(currentAccount.id, { completedMeals: updated });
+  };
+
+  // CONFIRMAR EJERCICIO INDIVIDUAL
+  const handleConfirmSingleExercise = (exerciseId: string) => {
+    setRoutineExercises((prev) =>
+      prev.map((e) => (e.id === exerciseId ? { ...e, completed: !e.completed } : e))
+    );
+  };
+
+  // COMPLETAR ENTRENAMIENTO DE HOY
+  const handleCompleteTodayWorkout = async () => {
+    if (lastWorkoutDate === todayIsoDate) {
+      showAlert('¡Completado!', 'Ya has registrado tu sesión de hoy. Tu descanso y nutrición son la clave.', 'check-decagram');
+      return;
+    }
+    const newDays = progressDays + 1;
+    const newMins = progressMins + 45;
+    setProgressDays(newDays);
+    setProgressMins(newMins);
+    setLastWorkoutDate(todayIsoDate);
+    setRoutineExercises((prev) => prev.map((e) => ({ ...e, completed: true })));
+
+    if (currentAccount) {
+      await updateCurrentUserProgress(currentAccount.id, {
+        daysCompleted: newDays,
+        minutesTrained: newMins,
+        lastCompletedWorkoutDate: todayIsoDate,
+      });
+    }
+    showAlert('¡Meta Cumplida!', `Has registrado tu entrenamiento de hoy. Llevas ${newDays} sesiones esta semana.`, 'trophy');
+  };
+
+  // GUARDAR PERFIL
+  const handleSaveProfile = async () => {
+    const valid = validateUserName(userName);
+    if (!valid.isValid) {
+      showAlert('Nombre no válido', valid.error || 'Verifica el nombre.', 'alert-circle', '#EF4444');
+      return;
+    }
+    if (!currentAccount) return;
+
+    try {
+      await updateCurrentUserProfile(currentAccount.id, {
+        name: userName.trim(),
+        age: userAge.trim(),
+        weight: userWeight.trim(),
+        height: userHeight.trim(),
+        gender: userGender,
+        pronouns: userPronouns.trim(),
+        fitnessGoal,
+        membershipTier,
+        themeMode,
       });
 
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const uri = result.assets[0].uri;
-        setProfileImage(uri);
-        if (currentAccount) {
-          await updateCurrentUserProfile(currentAccount.id, { avatarUri: uri });
-        }
-        setShowAvatarPickerModal(false);
-        showAlert('Foto Actualizada', 'Tu foto de perfil se ha guardado correctamente.', 'check-circle', '#A3E635');
-      }
-    } catch {
-      showAlert('Error', 'No se pudo abrir la galería.', 'alert-circle', '#EF4444');
+      setProfileSaveStatus('saved');
+      setTimeout(() => setProfileSaveStatus('normal'), 3000);
+    } catch (e) {
+      showAlert('Error', 'No se pudieron guardar los datos.', 'alert-circle', '#EF4444');
     }
   };
 
-  const pickExerciseImage = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      showAlert('Permiso Requerido', 'Permite acceso a tu galería para adjuntar fotos de ejercicios.', 'image-off', '#EF4444');
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [4, 3],
-      quality: 0.7,
-    });
-
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      setNewExImageUri(result.assets[0].uri);
-    }
-  };
-
-  // PETICIÓN 4: Cambiar Objetivo Principal y persistir en AsyncStorage
-  const handleSelectFitnessGoal = async (goal: FitnessGoal) => {
-    setFitnessGoal(goal);
-    if (currentAccount) {
-      await updateCurrentUserProfile(currentAccount.id, { fitnessGoal: goal });
-    }
-    showAlert(
-      'Objetivo Actualizado',
-      `Tu plan y calorías se han adaptado al enfoque: ${goal.toUpperCase()}.`,
-      'trophy',
-      '#A3E635'
-    );
-  };
-
-  // PETICIÓN 2: Cambiar Género y persistir en AsyncStorage
-  const handleSelectGender = async (gender: Gender) => {
-    setUserGender(gender);
-    if (currentAccount) {
-      await updateCurrentUserProfile(currentAccount.id, { gender });
-    }
-    showAlert(
-      'Género Actualizado',
-      `Tus metas metabólicas de calorías, agua y macros se han ajustado para: ${gender}.`,
-      'human-male-female',
-      '#A3E635'
-    );
-  };
-
-  // PETICIÓN 3: Guardar composición física (Músculo vs Grasa)
-  const handleSaveComposition = async () => {
-    const muscle = parseFloat(inputMuscleKg) || 35.0;
-    const fat = parseFloat(inputFatPercentage) || 17.5;
-
-    const newComp: BodyComposition = {
-      muscleKg: muscle,
-      fatPercentage: fat,
-      focus: inputCompFocus,
-      lastLoggedDate: new Date().toISOString().split('T')[0],
-    };
-
-    setBodyComposition(newComp);
-    if (currentAccount) {
-      await updateCurrentUserProfile(currentAccount.id, { bodyComposition: newComp });
-    }
-
-    setShowCompositionModal(false);
-    showAlert('Composición Guardada', 'Tus métricas de masa muscular y grasa han sido guardadas.', 'check-circle', '#A3E635');
-  };
-
-  // PETICIÓN 5: Guardar comida/receta personalizada persistente
+  // GUARDAR NUEVA COMIDA
   const handleSaveCustomMeal = async () => {
-    const title = newMealTitle.trim().slice(0, 45);
-    if (!title) {
-      showAlert('Campo Requerido', 'Ingresa el nombre del platillo o receta.', 'alert-circle', '#EF4444');
+    if (!newMealTitle.trim()) {
+      showAlert('Campo requerido', 'Por favor ingresa el nombre de la comida.', 'food', '#EF4444');
       return;
     }
-
-    const kcal = parseInt(newMealCalories, 10) || 350;
-    const prot = parseInt(newMealProtein, 10) || 25;
-    const carbs = parseInt(newMealCarbs, 10) || 30;
-    const fat = parseInt(newMealFat, 10) || 10;
-
-    const ings = newMealIngredients
-      .split('\n')
-      .map((i) => i.trim())
-      .filter((i) => i.length > 0);
-
-    const steps = newMealSteps
-      .split('\n')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
-
     const newMeal: MealRecipe = {
-      id: `cust_meal_${Date.now()}`,
-      title,
-      subtitle: newMealSubtitle.trim() || `${kcal} kcal con balance proteico`,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      calories: kcal,
-      protein: prot,
-      carbs: carbs,
-      fat: fat,
-      image:
-        newMealCategory === 'desayuno'
-          ? 'https://images.unsplash.com/photo-1525351484163-7529414344d8?q=80&w=600&auto=format&fit=crop'
-          : newMealCategory === 'almuerzo'
-          ? 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=600&auto=format&fit=crop'
-          : 'https://images.unsplash.com/photo-1467003909585-2f8a72700288?q=80&w=600&auto=format&fit=crop',
-      ingredients: ings.length > 0 ? ings : ['Ingredientes frescos según porciones deseadas.'],
-      steps: steps.length > 0 ? steps : ['Preparar controlando las porciones y sazonar al gusto.'],
+      id: `meal_${Date.now()}`,
+      title: newMealTitle.trim(),
+      subtitle: newMealSubtitle.trim() || 'Receta propia balanceada',
+      time: 'A tu gusto',
+      calories: parseInt(newMealCalories, 10) || 350,
+      protein: parseInt(newMealProtein, 10) || 25,
+      carbs: parseInt(newMealCarbs, 10) || 30,
+      fat: parseInt(newMealFat, 10) || 10,
+      image: newMealImage || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=600&auto=format&fit=crop',
+      ingredients: newMealIngredients ? newMealIngredients.split(',').map((s) => s.trim()) : ['Ingredientes frescos'],
+      steps: newMealSteps ? newMealSteps.split('.').map((s) => s.trim()).filter(Boolean) : ['Preparar y disfrutar caliente.'],
       isCustom: true,
       category: newMealCategory,
     };
@@ -696,2998 +543,2347 @@ export default function FitLifeApp() {
     if (currentAccount) {
       const updated = await addCustomMeal(currentAccount.id, newMeal);
       setCustomMealsList(updated);
-    } else {
-      setCustomMealsList((prev) => [newMeal, ...prev]);
     }
-
+    setShowAddMealModal(false);
     setNewMealTitle('');
     setNewMealSubtitle('');
-    setNewMealIngredients('');
-    setNewMealSteps('');
-    setShowAddMealModal(false);
-
-    showAlert('Receta Agregada', `"${newMeal.title}" se ha guardado permanentemente en tu menú.`, 'check-circle', '#A3E635');
+    setNewMealImage(null);
+    showAlert('¡Receta Guardada!', 'Aparecerá en tu menú y sumará a tus macros cuando la marques.', 'check-circle');
   };
 
-  // Selector de paquetes de membresía con aviso para asesor/recepción
-  const handleSelectMembershipTier = async (tier: MembershipTier) => {
-    if (membershipTier === tier) {
-      showAlert('Plan Activo', `Actualmente ya cuentas con el paquete ${tier}.`, 'check-decagram', '#A3E635');
-      return;
-    }
-
-    setMembershipTier(tier);
-    if (currentAccount) {
-      await updateCurrentUserProfile(currentAccount.id, { membershipTier: tier });
-    }
-
-    showAlert(
-      'Cambio de Membresía',
-      `Has seleccionado el paquete ${tier}.\n\nPor favor pasa con tu entrenador o asesor para actualizar tu membresía y luego pasa a caja a realizar tu pago.`,
-      'account-cash-outline',
-      '#A3E635'
-    );
-  };
-
-  const handleAddWater = async () => {
-    const newMl = waterMilliliters + 250;
-    setWaterMilliliters(newMl);
-    if (currentAccount) {
-      await updateCurrentUserProgress(currentAccount.id, { waterMilliliters: newMl });
-    }
-    const litersStr = (newMl / 1000).toFixed(2).replace(/\.00$/, '.0');
-    showAlert('Hidratación Registrada', `+250 ml agregados. Total acumulado: ${litersStr} L.`, 'water', '#A3E635');
-  };
-
-  const formatLiters = (ml: number) => {
-    const l = ml / 1000;
-    return l % 1 === 0 ? `${l}.0 L` : `${l.toFixed(2).replace(/0$/, '')} L`;
-  };
-
-  const getTodayDateString = () => {
-    const today = new Date();
-    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  };
-
-  const isTodayWorkoutAlreadyDone = lastWorkoutDate === getTodayDateString();
-
-  const handleFinishTodayRoutine = async () => {
-    const todayStr = getTodayDateString();
-
-    if (lastWorkoutDate === todayStr) {
-      showAlert('Entrenamiento ya completado', '¡Ya registraste tu entrenamiento de hoy! Recuerda descansar.', 'check-circle', '#A3E635');
-      return;
-    }
-
-    const newDays = progressDays + 1;
-    const newMins = progressMins + 45;
-    setProgressDays(newDays);
-    setProgressMins(newMins);
-    setLastWorkoutDate(todayStr);
-
-    setTodayExercises((prev) => prev.map((e) => ({ ...e, completed: true })));
-
-    if (currentAccount) {
-      await updateCurrentUserProgress(currentAccount.id, {
-        daysCompleted: newDays,
-        minutesTrained: newMins,
-        lastCompletedWorkoutDate: todayStr,
-      });
-    }
-
-    showAlert(
-      '¡Entrenamiento completado!',
-      `Has sumado tu sesión del día (${newDays} de ${targetDays} sesiones esta semana). Tu progreso semanal fue guardado.`,
-      'trophy',
-      '#A3E635'
-    );
-  };
-
+  // GUARDAR EJERCICIO PERSONALIZADO EN BIBLIOTECA
   const handleSaveCustomExercise = async () => {
-    const cleanTitle = newExTitle.trim().slice(0, 40);
-    const cleanFocus = newExFocus.trim().slice(0, 30);
-    const cleanDescription = newExDescription.trim().slice(0, 200);
-
-    if (!cleanTitle) {
-      showAlert('Campo requerido', 'Ingresa el nombre del ejercicio.', 'alert-circle', '#EF4444');
+    if (!newExTitle.trim()) {
+      showAlert('Campo requerido', 'Ingresa el nombre del ejercicio.', 'dumbbell', '#EF4444');
       return;
     }
-
-    const mins = parseFloat(newExMinutes.trim());
-    if (isNaN(mins) || mins < 5 || mins > 240) {
-      showAlert('Tiempo no válido', 'La duración debe ser entre 5 y 240 minutos.', 'alert-circle', '#EF4444');
-      return;
-    }
-
-    const estKcal = Math.round(mins * (userW * 0.1));
-
     const newEx: CustomExercise = {
-      id: `cust_${Date.now()}`,
-      title: cleanTitle,
-      focus: cleanFocus || 'Fuerza',
-      minutes: String(mins),
-      caloriesBurned: estKcal,
-      description: cleanDescription || 'Realiza el ejercicio controlando la respiración y manteniendo la postura adecuada.',
-      imageUri:
-        newExImageUri ||
-        'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?q=80&w=350&auto=format&fit=crop',
+      id: `ex_c_${Date.now()}`,
+      title: newExTitle.trim(),
+      focus: newExFocus,
+      minutes: newExMinutes,
+      sets: parseInt(newExSets, 10) || 4,
+      reps: newExReps,
+      isSuperset: newExIsSuperset,
+      supersetNote: newExIsSuperset ? 'Superset personalizado' : undefined,
+      caloriesBurned: 150,
+      description: newExDescription.trim() || 'Ejercicio personalizado enfocado en desarrollo muscular.',
+      imageUri: newExImageUri || 'https://images.unsplash.com/photo-1574680096145-d05b474e2155?q=80&w=400&auto=format&fit=crop',
       createdAt: new Date().toISOString(),
     };
 
     if (currentAccount) {
-      const updatedList = await addCustomExercise(currentAccount.id, newEx);
-      setCustomExercisesList(updatedList);
-    } else {
-      setCustomExercisesList((prev) => [newEx, ...prev]);
+      const updated = await addCustomExercise(currentAccount.id, newEx);
+      setCustomExercisesList(updated);
     }
-
-    setNewExTitle('');
-    setNewExDescription('');
-    setNewExImageUri(null);
     setShowAddLibraryModal(false);
-    showAlert('Ejercicio Guardado', `"${newEx.title}" fue agregado permanentemente a tu biblioteca.`, 'check-circle', '#A3E635');
+    setNewExTitle('');
+    setNewExImageUri(null);
+    showAlert('Ejercicio Creado', 'Tu ejercicio se encuentra disponible en tu biblioteca.', 'check-circle');
   };
 
-  const handleSaveProfile = async () => {
-    const cleanName = userName.trim().slice(0, 35);
-    const nameCheck = validateUserName(cleanName);
-    if (!nameCheck.isValid) {
-      showAlert('Nombre no válido', nameCheck.error || 'Ingresa un nombre respetuoso.', 'alert-circle', '#EF4444');
+  // CAMBIO SEGURO DE CONTRASEÑA
+  const handleChangePassword = async () => {
+    if (!currentAccount) return;
+    const check = validatePassword(newPasswordInput);
+    if (!check.isValid) {
+      showAlert('Contraseña insegura', check.error || 'Verifica los requisitos.', 'lock-alert', '#EF4444');
       return;
     }
-
-    const ageNum = parseInt(userAge.trim(), 10);
-    if (isNaN(ageNum) || ageNum < 14 || ageNum > 100) {
-      showAlert('Edad fuera de rango', 'Ingresa una edad válida entre 14 y 100 años.', 'alert-circle', '#EF4444');
+    if (newPasswordInput !== confirmPasswordInput) {
+      showAlert('No coinciden', 'La confirmación no coincide.', 'lock-alert', '#EF4444');
       return;
     }
-
-    const weightNum = parseFloat(userWeight.trim());
-    if (isNaN(weightNum) || weightNum < 30 || weightNum > 300) {
-      showAlert('Peso fuera de rango', 'Ingresa un peso válido entre 30 y 300 kg.', 'alert-circle', '#EF4444');
-      return;
+    const res = await updateUserPassword(currentAccount.id, currentPasswordInput, newPasswordInput);
+    if (res.success) {
+      setShowChangePasswordModal(false);
+      setCurrentPasswordInput('');
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      showAlert('Contraseña actualizada', 'Tu nueva contraseña ha sido guardada de forma segura.', 'check-circle');
+    } else {
+      showAlert('Error', res.message, 'alert-circle', '#EF4444');
     }
-
-    const heightNum = parseFloat(userHeight.trim());
-    if (isNaN(heightNum) || heightNum < 100 || heightNum > 250) {
-      showAlert('Altura fuera de rango', 'Ingresa una estatura válida entre 100 y 250 cm.', 'alert-circle', '#EF4444');
-      return;
-    }
-
-    if (currentAccount) {
-      await updateCurrentUserProfile(currentAccount.id, {
-        name: cleanName,
-        age: String(ageNum),
-        weight: String(weightNum),
-        height: String(heightNum),
-        targetDays: targetDays.trim(),
-        targetWeeks: targetWeeks.trim(),
-        membershipTier: membershipTier,
-        memberSince: memberSince,
-        gender: userGender,
-        fitnessGoal: fitnessGoal,
-        bodyComposition: bodyComposition,
-      });
-    }
-
-    showAlert('Perfil Actualizado', 'Tus datos, género y metas se han guardado correctamente.', 'check-circle', '#A3E635');
-  };
-
-  const handleLogout = () => {
-    showAlert(
-      'Cerrar Sesión',
-      '¿Deseas salir de tu cuenta en este dispositivo?',
-      'logout',
-      '#EF4444',
-      async () => {
-        await logoutAccount();
-        router.replace('/auth');
-      },
-      'Cerrar Sesión',
-      true
-    );
   };
 
   if (isInitializing) {
     return (
-      <View style={[styles.mainContainer, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color="#A3E635" />
+      <View style={[styles.centeredContainer, { backgroundColor: colors.bg }]}>
+        <ActivityIndicator size="large" color={colors.accent} />
+        <Text style={[styles.loadingText, { color: colors.textSec }]}>Cargando tu experiencia FitLife...</Text>
       </View>
     );
   }
 
-  const qrCredentialText = `FitLife Acceso | Socio: ${userName.trim() || 'Socio'} | ID: ${currentAccount?.id || 'FIT-9021'} | Plan: ${membershipTier}`;
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(qrCredentialText)}&color=0A0E14&bgcolor=FFFFFF`;
-
   // ============================================================================
-  // BLOQUE 5: LAS 4 VISTAS PRINCIPALES
+  // SECCIÓN 1: INICIO
   // ============================================================================
-
-  // VISTA 1: INICIO (HOME)
   const renderInicio = () => {
-    const currentPeopleCount = Math.round((occupancyPercent / 100) * TOTAL_GYM_CAPACITY);
-    const greetingName = userName.trim().split(' ')[0] || 'Atleta';
-
-    let aforoStatusText = 'Aforo moderado';
-    let aforoColor = '#A3E635';
-
-    if (occupancyPercent >= 70) {
-      aforoStatusText = 'Aforo alto';
-      aforoColor = '#F59E0B';
-    } else if (occupancyPercent < 50) {
-      aforoStatusText = 'Poco concurrido';
-      aforoColor = '#A3E635';
-    }
+    const isDone = lastWorkoutDate === todayIsoDate;
 
     return (
       <ScrollView
-        style={styles.scrollContent}
-        contentContainerStyle={styles.responsiveContentWrapper}
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 160 }]}
         showsVerticalScrollIndicator={false}>
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.eyebrowText}>{getFormattedTodayHeader()}</Text>
-            <Text style={styles.headerTitleLarge}>Vamos, {greetingName}</Text>
-          </View>
-          <TouchableOpacity style={styles.headerIconBtn} onPress={() => setShowNotificationsModal(true)}>
-            <Ionicons name="notifications-outline" size={20} color="#94A3B8" />
-            <View style={styles.notificationDot} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Tarjeta Hero de Entrenamiento Destacado */}
-        <TouchableOpacity
-          style={styles.heroWorkoutCard}
-          activeOpacity={0.9}
-          onPress={() => setActiveNav('Rutinas')}>
-          <Image
-            source={{ uri: 'https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e?q=80&w=800&auto=format&fit=crop' }}
-            style={styles.heroWorkoutBgImage}
-          />
-          <View style={styles.heroWorkoutOverlay} />
-          <View style={styles.heroWorkoutContent}>
-            <View style={styles.heroBadgeRow}>
-              <View style={styles.heroCategoryPill}>
-                <Text style={styles.heroCategoryPillText}>ENFOQUE: {fitnessGoal.toUpperCase()}</Text>
-              </View>
-              <View style={styles.heroTimeBadge}>
-                <Ionicons name="time-outline" size={13} color="#A3E635" style={{ marginRight: 4 }} />
-                <Text style={styles.heroTimeBadgeText}>45 MIN</Text>
-              </View>
-            </View>
-
-            <View style={{ marginVertical: 8 }}>
-              <Text style={styles.heroWorkoutTitle}>
-                {fitnessGoal === 'Aumentar masa'
-                  ? 'Fuerza & Hipertrofia Muscular'
-                  : fitnessGoal === 'Adelgazar'
-                  ? 'Circuito Quema Grasa & Definición'
-                  : 'Potencia & Cargas Pesadas'}
+        <View style={styles.responsiveWrapper}>
+          {/* Cabecera */}
+          <View style={styles.headerRow}>
+            <View>
+              <Text style={[styles.headerDateLabel, { color: colors.textMuted }]}>{currentDateFormatted}</Text>
+              <Text style={[styles.headerGreeting, { color: colors.textMain }]}>
+                ¡Vamos, {userName || 'Atleta'}!
               </Text>
-              <Text style={styles.heroWorkoutMeta}>5 EJERCICIOS  |  4 SERIES  |  90s DESCANSO</Text>
             </View>
+            <TouchableOpacity
+              style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+              onPress={() => setShowNotificationsModal(true)}>
+              <Ionicons name="notifications-outline" size={22} color={colors.accent} />
+            </TouchableOpacity>
+          </View>
 
-            <View style={styles.heroWorkoutBtnRow}>
-              <View style={styles.heroActionBtn}>
-                <Text style={styles.heroActionBtnText}>Ver Rutina Completa</Text>
-                <Feather name="arrow-right" size={15} color="#0A0E14" style={{ marginLeft: 6 }} />
+          {/* Banner de Enfoque OMS Adaptado */}
+          <View style={[styles.focusBanner, { backgroundColor: colors.chip, borderColor: colors.border }]}>
+            <MaterialCommunityIcons name="lightning-bolt" size={18} color={colors.accent} />
+            <Text style={[styles.focusBannerText, { color: colors.textSec }]}>
+              Plan OMS: <Text style={{ color: colors.accent, fontWeight: '800' }}>{fitnessGoal}</Text> · {userGender} ({userPronouns})
+            </Text>
+          </View>
+
+          {/* Aforo en vivo */}
+          <View style={[styles.cardBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.cardHeaderRow}>
+              <View>
+                <Text style={[styles.cardCategoryText, { color: colors.textMuted }]}>TU GIMNASIO, AHORA</Text>
+                <Text style={[styles.cardTitleText, { color: colors.textMain }]}>Espacio para ti</Text>
+                <Text style={[styles.cardSubtitleText, { color: colors.textSec }]}>Entrena seguro a tu ritmo.</Text>
+                <View style={styles.aforoBadgeRow}>
+                  <View style={[styles.aforoDot, { backgroundColor: occupancyPercent > 70 ? colors.danger : colors.accent }]} />
+                  <Text style={[styles.aforoStatusText, { color: colors.accent }]}>
+                    {occupancyPercent > 70 ? 'Aforo alto' : occupancyPercent > 50 ? 'Aforo moderado' : 'Aforo óptimo'}
+                  </Text>
+                </View>
+              </View>
+              <View style={[styles.occupancyCircle, { borderColor: colors.border }]}>
+                <Text style={[styles.occupancyNumber, { color: colors.accent }]}>{occupancyPercent}%</Text>
+                <Text style={[styles.occupancyLabel, { color: colors.textMuted }]}>ocupación</Text>
               </View>
             </View>
+            <View style={[styles.cardFooterDivider, { borderTopColor: colors.border }]}>
+              <Text style={[styles.cardFooterText, { color: colors.textMuted }]}>
+                {Math.round((occupancyPercent / 100) * TOTAL_GYM_CAPACITY)} de {TOTAL_GYM_CAPACITY} personas en sala
+              </Text>
+              <Text style={[styles.cardFooterTag, { color: colors.accent }]}>En vivo</Text>
+            </View>
           </View>
-        </TouchableOpacity>
 
-        {/* PETICIÓN 4: Selector de Objetivo Principal (Aumentar masa, Adelgazar, Ganar fuerza) */}
-        <View style={styles.darkCard}>
-          <Text style={styles.cardCategoryText}>TU OBJETIVO PRINCIPAL</Text>
-          <Text style={styles.cardMainHeading}>Selecciona tu enfoque actual</Text>
-          <Text style={styles.cardSubtitle}>Ajusta automáticamente tus calorías ({targetKcal} kcal) y entrenamientos.</Text>
+          {/* BOTÓN PASE QR DE ACCESO REAL */}
+          <TouchableOpacity
+            style={[styles.qrAccessCard, { backgroundColor: colors.accent }]}
+            activeOpacity={0.88}
+            onPress={() => setShowQrStatusModal(true)}>
+            <View style={styles.qrAccessLeft}>
+              <MaterialCommunityIcons name="qrcode-scan" size={24} color="#0A0E14" />
+              <Text style={styles.qrAccessTitle}>Mostrar pase y estatus QR</Text>
+            </View>
+            <Feather name="chevron-right" size={24} color="#0A0E14" />
+          </TouchableOpacity>
 
-          <View style={styles.goalButtonsContainer}>
-            {(['Aumentar masa', 'Adelgazar', 'Ganar fuerza'] as const).map((goal) => {
-              const isActive = fitnessGoal === goal;
+          {/* Tarjetas secundarias: Calentamiento & Agua con Confirmación */}
+          <View style={styles.dualCardRow}>
+            <TouchableOpacity
+              style={[styles.smallCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+              onPress={() => setShowWarmupModal(true)}>
+              <View style={styles.smallCardTop}>
+                <Ionicons name="flame-outline" size={22} color={colors.accent} />
+                <View style={[styles.plusIconCircle, { backgroundColor: colors.chip }]}>
+                  <Feather name="play" size={14} color={colors.accent} />
+                </View>
+              </View>
+              <Text style={[styles.smallCardTitle, { color: colors.textMain }]}>Calentar</Text>
+              <Text style={[styles.smallCardSubtitle, { color: colors.textSec }]}>5 pasos guiados</Text>
+            </TouchableOpacity>
+
+            <View style={[styles.smallCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.smallCardTop}>
+                <Ionicons name="water-outline" size={22} color="#38BDF8" />
+                <TouchableOpacity
+                  style={[styles.plusIconCircle, { backgroundColor: colors.chip }]}
+                  onPress={() => setShowWaterConfirmModal(true)}>
+                  <Feather name="plus" size={16} color="#38BDF8" />
+                </TouchableOpacity>
+              </View>
+              <Text style={[styles.smallCardTitle, { color: colors.textMain }]}>Agua</Text>
+              <Text style={[styles.smallCardSubtitle, { color: colors.textSec }]}>
+                {(waterMilliliters / 1000).toFixed(1)} / {targets.targetWaterLiters} L
+              </Text>
+            </View>
+          </View>
+
+          {/* Selector de Objetivo Físico (Aumentar masa, Adelgazar, Ganar fuerza) */}
+          <View style={[styles.cardBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.cardHeaderRow}>
+              <View>
+                <Text style={[styles.cardCategoryText, { color: colors.textMuted }]}>ENFOQUE DEPORTIVO</Text>
+                <Text style={[styles.cardTitleText, { color: colors.textMain }]}>Tu Objetivo Actual</Text>
+              </View>
+              <Ionicons name="barbell-outline" size={20} color={colors.accent} />
+            </View>
+
+            <View style={styles.goalSelectorRow}>
+              {(['Aumentar masa', 'Adelgazar', 'Ganar fuerza'] as FitnessGoal[]).map((goal) => {
+                const isSelected = fitnessGoal === goal;
+                return (
+                  <TouchableOpacity
+                    key={goal}
+                    onPress={async () => {
+                      setFitnessGoal(goal);
+                      if (currentAccount) await updateCurrentUserProfile(currentAccount.id, { fitnessGoal: goal });
+                    }}
+                    style={[
+                      styles.goalOptionPill,
+                      { backgroundColor: isSelected ? colors.accent : colors.chip, borderColor: isSelected ? colors.accent : colors.border },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.goalOptionPillText,
+                        { color: isSelected ? '#0A0E14' : colors.textSec, fontWeight: isSelected ? '800' : '500' },
+                      ]}>
+                      {goal}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Tarjeta de Sesión Semanal y Completar Entrenamiento */}
+          <View style={[styles.cardBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.cardHeaderRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardCategoryText, { color: colors.textMuted }]}>CONSTANCIA SEMANAL</Text>
+                <Text style={[styles.cardTitleText, { color: colors.textMain }]}>Tu mejor versión cada día</Text>
+                <Text style={[styles.cardSubtitleText, { color: colors.textSec }]}>
+                  Llevas {progressDays} de 4 sesiones completadas
+                </Text>
+              </View>
+              <MaterialCommunityIcons name="lightning-bolt" size={26} color={colors.accent} />
+            </View>
+
+            <View style={[styles.progressBarTrack, { backgroundColor: colors.chip }]}>
+              <View style={[styles.progressBarFill, { backgroundColor: colors.accent, width: `${Math.min(100, (progressDays / 4) * 100)}%` }]} />
+            </View>
+
+            <TouchableOpacity
+              style={[
+                styles.actionButton,
+                { backgroundColor: isDone ? colors.chip : colors.accent, borderColor: colors.accent, borderWidth: isDone ? 1 : 0, marginTop: 14 },
+              ]}
+              onPress={handleCompleteTodayWorkout}>
+              <MaterialCommunityIcons name={isDone ? 'check-decagram' : 'check-circle-outline'} size={20} color={isDone ? colors.accent : '#0A0E14'} />
+              <Text style={[styles.actionButtonText, { color: isDone ? colors.accent : '#0A0E14' }]}>
+                {isDone ? '¡Entrenamiento de hoy completado!' : 'Completar Entrenamiento de Hoy'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </ScrollView>
+    );
+  };
+
+  // ============================================================================
+  // SECCIÓN 2: RUTINAS (HOY, SEMANA CON CALENDARIO INTERACTIVO, BIBLIOTECA)
+  // ============================================================================
+  const renderRutinas = () => {
+    return (
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 160 }]}
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.responsiveWrapper}>
+          <View style={styles.headerRow}>
+            <View>
+              <Text style={[styles.headerDateLabel, { color: colors.textMuted }]}>PLAN DE ENTRENAMIENTO OMS</Text>
+              <Text style={[styles.headerGreeting, { color: colors.textMain }]}>Tus rutinas</Text>
+            </View>
+            <View style={[styles.weekBadge, { backgroundColor: colors.chip, borderColor: colors.border }]}>
+              <Text style={[styles.weekBadgeText, { color: colors.accent }]}>{fitnessGoal.toUpperCase()}</Text>
+            </View>
+          </View>
+
+          {/* Pestañas: Hoy | Semana | Biblioteca */}
+          <View style={[styles.tabsRow, { backgroundColor: colors.chip, borderColor: colors.border }]}>
+            {(['Hoy', 'Semana', 'Biblioteca'] as const).map((tab) => {
+              const active = activeRoutineTab === tab;
               return (
                 <TouchableOpacity
-                  key={goal}
-                  style={[styles.goalButtonCard, isActive && styles.goalButtonCardActive]}
-                  onPress={() => handleSelectFitnessGoal(goal)}>
-                  <MaterialCommunityIcons
-                    name={goal === 'Aumentar masa' ? 'arm-flex' : goal === 'Adelgazar' ? 'fire' : 'weight-lifter'}
-                    size={22}
-                    color={isActive ? '#0A0E14' : '#A3E635'}
-                  />
-                  <Text style={[styles.goalButtonTitle, isActive && styles.goalButtonTitleActive]}>
-                    {goal}
-                  </Text>
-                  <Text style={[styles.goalButtonDesc, isActive && { color: '#0A0E14', opacity: 0.9 }]}>
-                    {goal === 'Aumentar masa' ? 'Hipertrofia' : goal === 'Adelgazar' ? 'Déficit' : 'Potencia'}
+                  key={tab}
+                  style={[styles.tabButton, active && { backgroundColor: colors.accent }]}
+                  onPress={() => setActiveRoutineTab(tab)}>
+                  <Text style={[styles.tabButtonText, { color: active ? '#0A0E14' : colors.textSec, fontWeight: active ? '800' : '500' }]}>
+                    {tab}
                   </Text>
                 </TouchableOpacity>
               );
             })}
           </View>
-        </View>
 
-        {/* Tarjeta: Espacio para ti / Aforo en vivo dinámico */}
-        <View style={styles.darkCard}>
-          <View style={styles.cardTwoColumns}>
-            <View style={{ flex: 1, paddingRight: 12 }}>
-              <Text style={styles.cardCategoryText}>TU GIMNASIO, AHORA</Text>
-              <Text style={styles.cardMainHeading}>Espacio para ti</Text>
-              <Text style={styles.cardSubtitle}>Entrena a tu ritmo con plan {membershipTier}.</Text>
-
-              <View
-                style={[
-                  styles.capacityPill,
-                  { backgroundColor: aforoColor === '#A3E635' ? 'rgba(163, 230, 53, 0.12)' : 'rgba(245, 158, 11, 0.12)' },
-                ]}>
-                <View style={[styles.pillGreenDot, { backgroundColor: aforoColor }]} />
-                <Text style={[styles.pillGreenText, { color: aforoColor }]}>{aforoStatusText}</Text>
-              </View>
-
-              <Text style={styles.liveCountText}>
-                {currentPeopleCount} de {TOTAL_GYM_CAPACITY} personas <Text style={[styles.mutedDot, { color: aforoColor }]}>·</Text> En vivo
-              </Text>
-            </View>
-
-            <View style={[styles.circleProgressRing, { borderColor: aforoColor }]}>
-              <Text style={styles.circlePercentNumber}>{occupancyPercent}%</Text>
-              <Text style={styles.circlePercentLabel}>ocupación</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Botón Neón: Mostrar QR Real */}
-        <TouchableOpacity style={styles.neonQrButton} onPress={() => setShowQrModal(true)}>
-          <View style={styles.neonQrContent}>
-            <MaterialCommunityIcons name="qrcode-scan" size={22} color="#0A0E14" style={{ marginRight: 10 }} />
-            <Text style={styles.neonQrText}>Mostrar QR de Acceso</Text>
-          </View>
-          <Feather name="chevron-right" size={22} color="#0A0E14" />
-        </TouchableOpacity>
-
-        {/* Fila: Calentar & Agua */}
-        <View style={styles.twoCardsRow}>
-          <TouchableOpacity style={styles.squareCard} onPress={() => setShowWarmupModal(true)}>
-            <View style={styles.squareCardHeader}>
-              <View style={styles.subtleIconBox}>
-                <MaterialCommunityIcons name="lightning-bolt-outline" size={20} color="#A3E635" />
-              </View>
-              <Feather name="arrow-up-right" size={18} color="#94A3B8" />
-            </View>
-            <Text style={styles.squareCardTitle}>Calentar</Text>
-            <Text style={styles.squareCardSub}>5 min · Movilidad activa</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.squareCard} onPress={handleAddWater}>
-            <View style={styles.squareCardHeader}>
-              <View style={styles.subtleIconBox}>
-                <Ionicons name="water-outline" size={20} color="#A3E635" />
-              </View>
-              <View style={styles.circlePlusBtn}>
-                <Feather name="plus" size={16} color="#0A0E14" />
-              </View>
-            </View>
-            <Text style={styles.squareCardTitle}>Agua</Text>
-            <Text style={styles.squareCardSub}>
-              {formatLiters(waterMilliliters)} / {targetWaterLitersNumber} L
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Tarjeta Sigue Sumando */}
-        <View style={styles.darkCardMotivation}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <View style={{ flex: 1, paddingRight: 10 }}>
-              <Text style={styles.cardCategoryText}>SIGUE SUMANDO</Text>
-              <Text style={styles.motivationHeading}>Tu mejor versión,{'\n'}un día a la vez.</Text>
-              <Text style={styles.motivationSub}>
-                Llevas {progressDays} de {targetDays} sesiones esta semana ({Math.min(100, Math.round((progressDays / (parseInt(targetDays, 10) || 5)) * 100))}%)
-              </Text>
-              {isTodayWorkoutAlreadyDone && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
-                  <Ionicons name="checkmark-circle" size={14} color="#A3E635" style={{ marginRight: 4 }} />
-                  <Text style={{ color: '#A3E635', fontSize: 11, fontWeight: '700' }}>Sesión de hoy finalizada</Text>
+          {/* PESTAÑA HOY */}
+          {activeRoutineTab === 'Hoy' && (
+            <View>
+              {/* Acceso rápido a Calentamiento */}
+              <TouchableOpacity
+                style={[styles.warmupBannerBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                onPress={() => setShowWarmupModal(true)}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Ionicons name="flame" size={24} color={colors.accent} />
+                  <View>
+                    <Text style={[styles.warmupBannerTitle, { color: colors.textMain }]}>Calentamiento previo recomendado</Text>
+                    <Text style={[styles.warmupBannerSub, { color: colors.textSec }]}>5 pasos con guía visual e instrucciones</Text>
+                  </View>
                 </View>
-              )}
-            </View>
-            <View style={styles.lightningCircle}>
-              <MaterialCommunityIcons name="lightning-bolt" size={24} color="#A3E635" />
-            </View>
-          </View>
+                <Feather name="chevron-right" size={20} color={colors.accent} />
+              </TouchableOpacity>
 
-          <View style={styles.progressBarTrack}>
-            <View
-              style={[
-                styles.progressBarFill,
-                { width: `${Math.min(100, Math.round((progressDays / (parseInt(targetDays, 10) || 5)) * 100))}%` },
-              ]}
-            />
-          </View>
-        </View>
-
-        <View style={{ height: 110 }} />
-      </ScrollView>
-    );
-  };
-
-  // VISTA 2: RUTINAS
-  const renderRutinas = () => {
-    return (
-      <ScrollView
-        style={styles.scrollContent}
-        contentContainerStyle={styles.responsiveContentWrapper}
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.eyebrowText}>TU ENTRENAMIENTO</Text>
-            <Text style={styles.headerTitleLarge}>Tus rutinas</Text>
-          </View>
-          <View style={styles.weekBadge}>
-            <Text style={styles.weekBadgeText}>SEMANA 0{targetWeeks}</Text>
-          </View>
-        </View>
-
-        <View style={styles.capsuleTabsContainer}>
-          {(['Hoy', 'Semana', 'Biblioteca'] as const).map((tab) => (
-            <TouchableOpacity
-              key={tab}
-              style={[styles.capsuleTab, activeRoutineTab === tab && styles.capsuleTabActive]}
-              onPress={() => setActiveRoutineTab(tab)}>
-              <Text style={[styles.capsuleTabText, activeRoutineTab === tab && styles.capsuleTabTextActive]}>
-                {tab}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {activeRoutineTab === 'Hoy' && (
-          <>
-            <View style={styles.sessionHeroCard}>
-              <Image
-                source={{ uri: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=800&auto=format&fit=crop' }}
-                style={styles.sessionHeroBgImage}
-              />
-              <View style={styles.sessionHeroOverlay} />
-              <View style={styles.sessionHeroContent}>
-                <View style={styles.heroCategoryPill}>
-                  <Text style={styles.heroCategoryPillText}>RUTINA ADAPTADA: {fitnessGoal.toUpperCase()}</Text>
-                </View>
-                <Text style={styles.sessionHeroTitle}>Fuerza · Tren Superior</Text>
-                <Text style={styles.sessionHeroMeta}>
-                  45 MIN  |  5 EJERCICIOS  |  NIVEL PRO
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.listSectionHeader}>
-              <Text style={styles.sectionTitleDark}>Tu sesión de hoy</Text>
-              <Text style={styles.sectionCountText}>
-                {todayExercises.filter((e) => e.completed).length} de {todayExercises.length} completados
-              </Text>
-            </View>
-
-            {todayExercises.map((exercise) => (
-              <View key={exercise.id} style={styles.exerciseCardItem}>
-                <Image source={{ uri: exercise.image }} style={styles.exerciseImageThumb} />
-                <View style={styles.exerciseInfoContainer}>
-                  <Text style={styles.exerciseCategoryCode}>{exercise.code}</Text>
-                  <Text style={styles.exerciseMainName}>{exercise.title}</Text>
-                  <Text style={styles.exerciseSeriesReps}>{exercise.details}</Text>
-
-                  <View style={styles.exerciseActionRow}>
-                    <TouchableOpacity
-                      style={[
-                        styles.exerciseStartBtn,
-                        exercise.completed && { backgroundColor: '#1A2E1A', borderWidth: 1, borderColor: '#A3E635' },
-                      ]}
-                      onPress={() => {
-                        setActiveExerciseModal(exercise);
-                        setExerciseTimer(exercise.restSeconds || 60);
-                        setIsTimerRunning(false);
-                      }}>
-                      <Ionicons
-                        name={exercise.completed ? 'checkmark-circle' : 'play'}
-                        size={14}
-                        color={exercise.completed ? '#A3E635' : '#0A0E14'}
-                        style={{ marginRight: 4 }}
-                      />
-                      <Text
-                        style={[
-                          styles.exerciseStartBtnText,
-                          exercise.completed && { color: '#A3E635' },
-                        ]}>
-                        {exercise.completed ? 'Hecho (Ver)' : 'Empezar'}
-                      </Text>
-                    </TouchableOpacity>
-                    <Text style={styles.exerciseRestTime}>
-                      {exercise.details.includes('|') ? exercise.details.split('|').pop()?.trim() : '60s descanso'}
+              {/* Lista de Ejercicios de Hoy */}
+              {routineExercises.map((exercise) => (
+                <View
+                  key={exercise.id}
+                  style={[
+                    styles.exerciseCard,
+                    { backgroundColor: colors.card, borderColor: colors.border },
+                    exercise.completed && { borderColor: colors.accent, backgroundColor: colors.chip },
+                  ]}>
+                        <TouchableOpacity onPress={() => setActiveExerciseModal({ id: exercise.id, title: exercise.title, code: exercise.code, image: exercise.image, details: `${exercise.sets} series × ${exercise.reps} · ${exercise.restSeconds} s de descanso · temporizador disponible`, instructions: exercise.instructions, restSeconds: exercise.restSeconds })}>
+                          <Image source={{ uri: exercise.image }} style={styles.exerciseImage} />
+                        </TouchableOpacity>
+                  <View style={styles.exerciseContent}>
+                    <View style={styles.exerciseHeader}>
+                      <Text style={[styles.exerciseCode, { color: colors.accent }]}>{exercise.code}</Text>
+                      {exercise.isSuperset && (
+                        <View style={[styles.supersetTag, { backgroundColor: colors.accent }]}>
+                          <Text style={styles.supersetTagText}>SUPERSET</Text>
+                        </View>
+                      )}
+                    </View>
+                        <TouchableOpacity onPress={() => setActiveExerciseModal({ id: exercise.id, title: exercise.title, code: exercise.code, image: exercise.image, details: `${exercise.sets} series × ${exercise.reps} · ${exercise.restSeconds} s de descanso · temporizador disponible`, instructions: exercise.instructions, restSeconds: exercise.restSeconds })}>
+                          <Text style={[styles.exerciseTitle, { color: colors.textMain }]}>{exercise.title}</Text>
+                        </TouchableOpacity>
+                    <Text style={[styles.exerciseDetails, { color: colors.textSec }]}>
+                      {exercise.sets} series × {exercise.reps} · {exercise.targetMuscle}
                     </Text>
-                  </View>
-                </View>
-              </View>
-            ))}
 
-            <TouchableOpacity
-              style={[
-                styles.finishWorkoutNeonBtn,
-                isTodayWorkoutAlreadyDone && styles.finishWorkoutCompletedBtn,
-              ]}
-              onPress={handleFinishTodayRoutine}
-              disabled={isTodayWorkoutAlreadyDone}
-              activeOpacity={isTodayWorkoutAlreadyDone ? 1 : 0.8}>
-              <MaterialCommunityIcons
-                name={isTodayWorkoutAlreadyDone ? 'check-decagram' : 'check-all'}
-                size={22}
-                color={isTodayWorkoutAlreadyDone ? '#A3E635' : '#0A0E14'}
-                style={{ marginRight: 8 }}
-              />
-              <Text
-                style={[
-                  styles.finishWorkoutNeonBtnText,
-                  isTodayWorkoutAlreadyDone && styles.finishWorkoutCompletedBtnText,
-                ]}>
-                {isTodayWorkoutAlreadyDone ? '¡Entrenamiento completado!' : 'Completar Entrenamiento de Hoy'}
-              </Text>
-            </TouchableOpacity>
-          </>
-        )}
+                    <View style={styles.exerciseActionsRow}>
+                      <TouchableOpacity
+                        style={[styles.startExerciseBtn, { backgroundColor: colors.accent }]}
+                        onPress={() => {
+                          setActiveExerciseModal({ id: exercise.id, title: exercise.title, code: exercise.code, image: exercise.image, details: `${exercise.sets} series × ${exercise.reps} · ${exercise.restSeconds} s de descanso · temporizador disponible`, instructions: exercise.instructions, restSeconds: exercise.restSeconds });
+                          setExerciseTimer(exercise.restSeconds);
+                          setIsTimerRunning(false);
+                        }}>
+                        <Feather name="play" size={14} color="#0A0E14" />
+                        <Text style={styles.startExerciseBtnText}>Ver técnica & descanso</Text>
+                      </TouchableOpacity>
 
-        {activeRoutineTab === 'Semana' && (
-          <View style={styles.darkCard}>
-            <Text style={styles.cardMainHeading}>Plan Semanal de 5 Días</Text>
-            <Text style={styles.cardSubtitle}>Distribución óptima de grupos musculares de Lunes a Viernes.</Text>
-
-            <View style={{ marginTop: 14 }}>
-              {WEEKLY_5_DAYS_PLAN.map((item, index) => (
-                <View key={index} style={styles.weeklyPlanCard}>
-                  <View style={styles.weeklyDayCircle}>
-                    <MaterialCommunityIcons name={item.icon} size={20} color="#A3E635" />
-                  </View>
-                  <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={styles.weeklyDayTitle}>{item.day}: <Text style={{ color: '#A3E635' }}>{item.focus}</Text></Text>
-                    <Text style={styles.weeklyDaySub}>{item.detail}</Text>
+                      <TouchableOpacity
+                        style={[
+                          styles.checkExerciseBtn,
+                          { backgroundColor: exercise.completed ? colors.accent : colors.chip, borderColor: colors.accent },
+                        ]}
+                        onPress={() => handleConfirmSingleExercise(exercise.id)}>
+                        <Ionicons
+                          name={exercise.completed ? 'checkmark-circle' : 'checkmark-circle-outline'}
+                          size={18}
+                          color={exercise.completed ? '#0A0E14' : colors.accent}
+                        />
+                        <Text style={[styles.checkExerciseBtnText, { color: exercise.completed ? '#0A0E14' : colors.accent }]}>
+                          {exercise.completed ? '✓ Cargado' : 'Confirmar'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
               ))}
             </View>
-          </View>
-        )}
+          )}
 
-        {activeRoutineTab === 'Biblioteca' && (
-          <View>
-            <TouchableOpacity style={styles.neonSecondaryBtn} onPress={() => setShowAddLibraryModal(true)}>
-              <Feather name="plus-circle" size={18} color="#A3E635" style={{ marginRight: 8 }} />
-              <Text style={styles.neonSecondaryBtnText}>Crear ejercicio personalizado con foto</Text>
-            </TouchableOpacity>
+          {/* PESTAÑA SEMANA: CALENDARIO INTERACTIVO & HORARIO PERSONALIZADO */}
+          {activeRoutineTab === 'Semana' && (
+            <WeeklyCalendarScheduler
+              routineExercises={routineExercises}
+              onConfirmExercise={handleConfirmSingleExercise}
+              userId={currentAccount?.id}
+            />
+          )}
 
-            <Text style={[styles.sectionTitleDark, { marginBottom: 12 }]}>Ejercicios Creados por Ti ({customExercisesList.length})</Text>
+          {/* PESTAÑA BIBLIOTECA: EJERCICIOS PERSONALIZADOS CON DISEÑO HOMOGÉNEO */}
+          {activeRoutineTab === 'Biblioteca' && (
+            <View>
+              <TouchableOpacity
+                style={[styles.addCustomBtn, { backgroundColor: colors.accent }]}
+                onPress={() => setShowAddLibraryModal(true)}>
+                <Feather name="plus-circle" size={18} color="#0A0E14" />
+                <Text style={styles.addCustomBtnText}>+ Crear nuevo ejercicio</Text>
+              </TouchableOpacity>
 
-            {customExercisesList.length === 0 ? (
-              <View style={[styles.darkCard, { alignItems: 'center', paddingVertical: 24 }]}>
-                <MaterialCommunityIcons name="dumbbell" size={36} color="#64748B" />
-                <Text style={{ color: '#94A3B8', marginTop: 8, fontSize: 13, textAlign: 'center' }}>
-                  Aún no tienes ejercicios personalizados guardados.{'\n'}¡Pulsa el botón superior para crear el primero!
-                </Text>
-              </View>
-            ) : (
-              customExercisesList.map((item) => (
-                <View key={item.id} style={styles.exerciseCardItem}>
-                  <Image source={{ uri: item.imageUri }} style={styles.exerciseImageThumb} />
-                  <View style={styles.exerciseInfoContainer}>
-                    <Text style={styles.exerciseCategoryCode}>{item.focus.toUpperCase()}</Text>
-                    <Text style={styles.exerciseMainName}>{item.title}</Text>
-                    <Text style={styles.exerciseSeriesReps}>{item.minutes} MIN  |  {item.caloriesBurned} KCAL  |  {item.focus.toUpperCase()}</Text>
-                    <Text style={[styles.exerciseRestTime, { marginTop: 4 }]} numberOfLines={2}>{item.description}</Text>
-                  </View>
+              {customExercisesList.length === 0 ? (
+                <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Ionicons name="barbell-outline" size={40} color={colors.textMuted} />
+                  <Text style={[styles.emptyBoxTitle, { color: colors.textMain }]}>Biblioteca vacía</Text>
+                  <Text style={[styles.emptyBoxText, { color: colors.textSec }]}>
+                    Agrega tus propios ejercicios con fotos, series, repeticiones y descansos personalizados.
+                  </Text>
                 </View>
-              ))
-            )}
-          </View>
-        )}
-
-        <View style={{ height: 110 }} />
+              ) : (
+                customExercisesList.map((item) => (
+                  <View
+                    key={item.id}
+                    style={[styles.exerciseCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <TouchableOpacity onPress={() => {
+                      const restSeconds = 60;
+                      setActiveExerciseModal({ id: item.id, title: item.title, code: item.focus, image: item.imageUri, details: `${item.sets || 4} series × ${item.reps || '10 reps'} · ${item.minutes} min de duración · ${restSeconds} s de descanso`, instructions: item.description, restSeconds });
+                      setExerciseTimer(restSeconds);
+                      setIsTimerRunning(false);
+                    }}>
+                      <Image source={{ uri: item.imageUri }} style={styles.exerciseImage} />
+                    </TouchableOpacity>
+                    <View style={styles.exerciseContent}>
+                      <View style={styles.exerciseHeader}>
+                        <Text style={[styles.exerciseCode, { color: colors.accent }]}>{item.focus.toUpperCase()}</Text>
+                        {item.isSuperset && (
+                          <View style={[styles.supersetTag, { backgroundColor: colors.accent }]}>
+                            <Text style={styles.supersetTagText}>SUPERSET</Text>
+                          </View>
+                        )}
+                      </View>
+                      <TouchableOpacity onPress={() => {
+                        const restSeconds = 60;
+                        setActiveExerciseModal({ id: item.id, title: item.title, code: item.focus, image: item.imageUri, details: `${item.sets || 4} series × ${item.reps || '10 reps'} · ${item.minutes} min de duración · ${restSeconds} s de descanso`, instructions: item.description, restSeconds });
+                        setExerciseTimer(restSeconds);
+                        setIsTimerRunning(false);
+                      }}>
+                        <Text style={[styles.exerciseTitle, { color: colors.textMain }]}>{item.title}</Text>
+                      </TouchableOpacity>
+                      <Text style={[styles.exerciseDetails, { color: colors.textSec }]}>
+                        {item.sets || 4} series × {item.reps || '10 reps'} · {item.minutes} min
+                      </Text>
+                      <Text style={[styles.exerciseInstructionsPreview, { color: colors.textMuted }]}>
+                        {item.description}
+                      </Text>
+                      <TouchableOpacity style={[styles.startExerciseBtn, { backgroundColor: colors.accent, alignSelf: 'flex-start', marginTop: 10 }]} onPress={() => {
+                        const restSeconds = 60;
+                        setActiveExerciseModal({ id: item.id, title: item.title, code: item.focus, image: item.imageUri, details: `${item.sets || 4} series × ${item.reps || '10 reps'} · ${item.minutes} min de duración · ${restSeconds} s de descanso`, instructions: item.description, restSeconds });
+                        setExerciseTimer(restSeconds);
+                        setIsTimerRunning(false);
+                      }}>
+                        <Feather name="info" size={14} color="#0A0E14" />
+                        <Text style={styles.startExerciseBtnText}>Ver ejercicio y temporizador</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          )}
+        </View>
       </ScrollView>
     );
   };
 
-  // VISTA 3: ALIMENTACIÓN (PETICIÓN 5: Comida real + Agregar receta persistente)
+  // ============================================================================
+  // SECCIÓN 3: DIETA Y ALIMENTACIÓN
+  // ============================================================================
   const renderDieta = () => {
     return (
       <ScrollView
-        style={styles.scrollContent}
-        contentContainerStyle={styles.responsiveContentWrapper}
+        style={{ flex: 1 }}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 160 }]}
         showsVerticalScrollIndicator={false}>
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.eyebrowText}>PLAN NUTRICIONAL ({fitnessGoal.toUpperCase()})</Text>
-            <Text style={styles.headerTitleLarge}>Tu alimentación</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.headerIconBtn}
-            onPress={() =>
-              showAlert(
-                'Guía Nutricional FitLife',
-                `Tu meta diaria está ajustada a ${targetKcal} kcal según tu género (${userGender}) y objetivo (${fitnessGoal}).`,
-                'food-apple-outline',
-                '#A3E635'
-              )
-            }>
-            <Ionicons name="restaurant-outline" size={20} color="#94A3B8" />
-          </TouchableOpacity>
-        </View>
-
-        {/* Tarjeta de Contador Nutricional Dinámico */}
-        <View style={styles.darkCard}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={styles.cardCategoryText}>CALORÍAS HOY · META {targetKcal} KCAL</Text>
-            <View style={styles.pillGreenMini}>
-              <Text style={styles.pillGreenMiniText}>{Math.min(100, Math.round((activeCalories / targetKcal) * 100))}%</Text>
+        <View style={styles.responsiveWrapper}>
+          <View style={styles.headerRow}>
+            <View>
+              <Text style={[styles.headerDateLabel, { color: colors.textMuted }]}>NUTRE TU MEJOR VERSIÓN</Text>
+              <Text style={[styles.headerGreeting, { color: colors.textMain }]}>Tu alimentación</Text>
             </View>
-          </View>
-
-          <View style={styles.caloriesNumberRow}>
-            <Text style={styles.caloriesGiantNumber}>{activeCalories.toLocaleString()}</Text>
-            <Text style={styles.caloriesTotalGoalText}>/ {targetKcal.toLocaleString()} kcal</Text>
-          </View>
-
-          <View style={styles.progressBarTrack}>
-            <View
-              style={[
-                styles.progressBarFill,
-                { width: `${Math.min(100, Math.round((activeCalories / targetKcal) * 100))}%` },
-              ]}
-            />
-          </View>
-
-          <Text style={styles.caloriesRemainingGoalText}>
-            {Math.max(0, targetKcal - activeCalories)} kcal restantes para tu meta de {fitnessGoal.toLowerCase()}
-          </Text>
-
-          <View style={styles.macroBarsContainer}>
-            <View style={styles.macroCol}>
-              <View style={styles.macroColorDotRow}>
-                <View style={[styles.macroBarIndicator, { backgroundColor: '#38BDF8' }]} />
-                <Text style={styles.macroLabelText}>Proteínas</Text>
-              </View>
-              <Text style={styles.macroCurrentValue}>{activeProtein} g</Text>
-              <Text style={styles.macroGoalValue}>/ {targetProteinGrams} g</Text>
-            </View>
-
-            <View style={styles.macroCol}>
-              <View style={styles.macroColorDotRow}>
-                <View style={[styles.macroBarIndicator, { backgroundColor: '#A3E635' }]} />
-                <Text style={styles.macroLabelText}>Carbos</Text>
-              </View>
-              <Text style={styles.macroCurrentValue}>{activeCarbs} g</Text>
-              <Text style={styles.macroGoalValue}>/ {targetCarbsGrams} g</Text>
-            </View>
-
-            <View style={styles.macroCol}>
-              <View style={styles.macroColorDotRow}>
-                <View style={[styles.macroBarIndicator, { backgroundColor: '#F59E0B' }]} />
-                <Text style={styles.macroLabelText}>Grasas</Text>
-              </View>
-              <Text style={styles.macroCurrentValue}>{activeFat} g</Text>
-              <Text style={styles.macroGoalValue}>/ {targetFatGrams} g</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* PETICIÓN 5: Botón para Agregar Comida/Receta Persistente */}
-        <TouchableOpacity style={styles.neonSecondaryBtn} onPress={() => setShowAddMealModal(true)}>
-          <Feather name="plus-circle" size={18} color="#A3E635" style={{ marginRight: 8 }} />
-          <Text style={styles.neonSecondaryBtnText}>+ Agregar comida / receta propia</Text>
-        </TouchableOpacity>
-
-        <View style={styles.listSectionHeader}>
-          <Text style={styles.sectionTitleDark}>En tu menú ({allMealsList.length} recetas)</Text>
-          <Text style={styles.sectionCountText}>
-            {allMealsList.filter((m) => completedMeals[m.id]).length} consumidas
-          </Text>
-        </View>
-
-        {allMealsList.map((meal) => {
-          const isDone = !!completedMeals[meal.id];
-
-          return (
             <TouchableOpacity
-              key={meal.id}
-              style={[styles.mealCardItem, isDone && styles.mealCardItemDone]}
-              activeOpacity={0.8}
-              onPress={() => setShowMealModal(meal)}>
-              <Image source={{ uri: meal.image }} style={styles.mealThumb} />
-              <View style={styles.mealTextWrapper}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Text style={styles.mealTitleBold}>{meal.title}</Text>
-                  {meal.isCustom && (
-                    <View style={styles.customMealBadge}>
-                      <Text style={styles.customMealBadgeText}>Propia</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={styles.mealDescription} numberOfLines={1}>{meal.subtitle}</Text>
-                <Text style={styles.mealCaloriesMeta}>
-                  {meal.calories} KCAL  |  {meal.time}  |  {meal.protein}G PROT  |  {meal.carbs}G CARBS
+              style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+              onPress={() => setShowAddMealModal(true)}>
+              <Ionicons name="add" size={24} color={colors.accent} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Resumen Nutricional Calculado */}
+          <View style={[styles.nutritionHeroCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.nutritionHeroHeader}>
+              <Text style={[styles.nutritionHeroLabel, { color: colors.textMuted }]}>CALORÍAS CONSUMIDAS HOY</Text>
+              <View style={[styles.nutritionGoalBadge, { backgroundColor: colors.chip }]}>
+                <Text style={[styles.nutritionGoalBadgeText, { color: colors.accent }]}>
+                  {nutritionTotals.caloriesPercent}%
                 </Text>
               </View>
-              <TouchableOpacity
-                onPress={(e) => {
-                  e.stopPropagation();
-                  toggleMealCompleted(meal.id);
-                }}
-                style={styles.checkCircleBtn}>
-                <Ionicons
-                  name={isDone ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={26}
-                  color={isDone ? '#A3E635' : '#64748B'}
-                />
-              </TouchableOpacity>
-            </TouchableOpacity>
-          );
-        })}
+            </View>
 
-        <View style={{ height: 110 }} />
+            <View style={styles.nutritionCaloriesRow}>
+              <Text style={[styles.nutritionCaloriesBig, { color: colors.textMain }]}>{nutritionTotals.calories}</Text>
+              <Text style={[styles.nutritionCaloriesTarget, { color: colors.textMuted }]}>/ {targets.dailyKcal} kcal</Text>
+            </View>
+
+            <View style={[styles.progressBarTrack, { backgroundColor: colors.chip }]}>
+              <View style={[styles.progressBarFill, { backgroundColor: colors.accent, width: `${nutritionTotals.caloriesPercent}%` }]} />
+            </View>
+
+            <View style={styles.macroBreakdownRow}>
+              <View style={styles.macroCol}>
+                <Text style={[styles.macroLabel, { color: colors.textMuted }]}>Proteínas</Text>
+                <Text style={[styles.macroValue, { color: colors.textMain }]}>{nutritionTotals.protein} g</Text>
+                <Text style={[styles.macroTarget, { color: colors.textSec }]}>/ {targets.proteinGrams} g</Text>
+              </View>
+              <View style={styles.macroCol}>
+                <Text style={[styles.macroLabel, { color: colors.textMuted }]}>Carbos</Text>
+                <Text style={[styles.macroValue, { color: colors.textMain }]}>{nutritionTotals.carbs} g</Text>
+                <Text style={[styles.macroTarget, { color: colors.textSec }]}>/ {targets.carbsGrams} g</Text>
+              </View>
+              <View style={styles.macroCol}>
+                <Text style={[styles.macroLabel, { color: colors.textMuted }]}>Grasas</Text>
+                <Text style={[styles.macroValue, { color: colors.textMain }]}>{nutritionTotals.fat} g</Text>
+                <Text style={[styles.macroTarget, { color: colors.textSec }]}>/ {targets.fatGrams} g</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Botón "+ Agregar comida / receta propia" con Foto */}
+          <TouchableOpacity
+            style={[styles.addCustomBtn, { backgroundColor: colors.accent, marginVertical: 12 }]}
+            onPress={() => setShowAddMealModal(true)}>
+            <Feather name="plus-circle" size={18} color="#0A0E14" />
+            <Text style={styles.addCustomBtnText}>+ Agregar comida / receta con foto</Text>
+          </TouchableOpacity>
+
+          <Text style={[styles.sectionHeading, { color: colors.textMain, marginTop: 8 }]}>En tu menú diario</Text>
+
+          {allMealsList.map((meal) => {
+            const isCompleted = !!completedMeals[meal.id];
+
+            return (
+              <TouchableOpacity
+                key={meal.id}
+                style={[
+                  styles.mealCard,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                  isCompleted && { borderColor: colors.accent, backgroundColor: colors.chip },
+                ]}
+                activeOpacity={0.88}
+                onPress={() => setShowMealDetailModal(meal)}>
+                <Image source={{ uri: meal.image }} style={styles.mealImage} />
+                <View style={styles.mealInfo}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={[styles.mealTitle, { color: colors.textMain }]}>{meal.title}</Text>
+                    {meal.isCustom && (
+                      <View style={[styles.customBadge, { backgroundColor: colors.accent }]}>
+                        <Text style={styles.customBadgeText}>Propia</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={[styles.mealSubtitle, { color: colors.textSec }]} numberOfLines={1}>
+                    {meal.subtitle}
+                  </Text>
+                  <Text style={[styles.mealMacros, { color: colors.textMuted }]}>
+                    {meal.calories} kcal · P: {meal.protein}g · C: {meal.carbs}g · G: {meal.fat}g
+                  </Text>
+                </View>
+
+                {/* BOTÓN COMIDA YA CONSUMIDA */}
+                <TouchableOpacity
+                  style={[
+                    styles.mealCheckCircle,
+                    { backgroundColor: isCompleted ? colors.accent : colors.chip, borderColor: colors.accent },
+                  ]}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    toggleMealCompleted(meal.id);
+                  }}>
+                  <Ionicons
+                    name={isCompleted ? 'checkmark' : 'checkmark-outline'}
+                    size={18}
+                    color={isCompleted ? '#0A0E14' : colors.accent}
+                  />
+                </TouchableOpacity>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </ScrollView>
     );
   };
 
-  // VISTA 4: PERFIL (PETICIONES 1, 2, 3: Avatar modal, Género, Composición física)
+  // ============================================================================
+  // SECCIÓN 4: PERFIL, COMPOSICIÓN & AJUSTES
+  // ============================================================================
   const renderPerfil = () => {
     return (
-      <ScrollView
-        style={styles.scrollContent}
-        contentContainerStyle={styles.responsiveContentWrapper}
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.eyebrowText}>MI CUENTA FITLIFE</Text>
-            <Text style={styles.headerTitleLarge}>Mi perfil</Text>
-          </View>
-          <TouchableOpacity style={styles.headerIconBtn} onPress={handleLogout}>
-            <Feather name="log-out" size={18} color="#EF4444" />
-          </TouchableOpacity>
-        </View>
-
-        {/* PETICIÓN 1: Avatar con toque directo para editar foto (Cámara / Galería) */}
-        <View style={styles.profileAvatarHero}>
-          <TouchableOpacity
-            onPress={() => setShowAvatarPickerModal(true)}
-            style={styles.avatarGlowCircle}
-            activeOpacity={0.8}>
-            {profileImage ? (
-              <Image source={{ uri: profileImage }} style={styles.avatarImgReal} />
-            ) : (
-              <View style={styles.avatarDefaultPlaceholder}>
-                <Ionicons name="person" size={48} color="#94A3B8" />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 160 }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.responsiveWrapper}>
+            <View style={styles.headerRow}>
+              <View>
+                <Text style={[styles.headerDateLabel, { color: colors.textMuted }]}>TU PROGRESO EMPIEZA CONTIGO</Text>
+                <Text style={[styles.headerGreeting, { color: colors.textMain }]}>Mi perfil</Text>
               </View>
-            )}
-            <View style={styles.pencilEditBadge}>
-              <MaterialCommunityIcons name="camera" size={14} color="#0A0E14" />
-            </View>
-          </TouchableOpacity>
-          <Text style={styles.profileHeroName}>{userName || 'Mi Perfil'}</Text>
-          <Text style={styles.profileHeroSub}>Miembro desde {memberSince}</Text>
-          <TouchableOpacity onPress={() => setShowAvatarPickerModal(true)} style={styles.changePhotoPill}>
-            <Ionicons name="camera-outline" size={14} color="#A3E635" style={{ marginRight: 4 }} />
-            <Text style={styles.changePhotoPillText}>Cambiar foto de perfil</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* PETICIÓN 2: Selector de Género (Hombre, Mujer, Otro) */}
-        <View style={styles.darkCard}>
-          <Text style={styles.cardCategoryText}>GÉNERO & METABOLISMO</Text>
-          <Text style={styles.cardMainHeading}>Selecciona tu género</Text>
-          <Text style={styles.cardSubtitle}>
-            Ajusta automáticamente el gasto calórico basal y la hidratación recomendada.
-          </Text>
-
-          <View style={styles.genderSelectorContainer}>
-            {(['Hombre', 'Mujer', 'Otro'] as const).map((gender) => {
-              const isActive = userGender === gender;
-              return (
-                <TouchableOpacity
-                  key={gender}
-                  style={[styles.genderButton, isActive && styles.genderButtonActive]}
-                  onPress={() => handleSelectGender(gender)}>
-                  <MaterialCommunityIcons
-                    name={gender === 'Hombre' ? 'gender-male' : gender === 'Mujer' ? 'gender-female' : 'gender-non-binary'}
-                    size={20}
-                    color={isActive ? '#0A0E14' : '#A3E635'}
-                  />
-                  <Text style={[styles.genderButtonText, isActive && styles.genderButtonTextActive]}>
-                    {gender}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* PETICIÓN 3: Sección de Composición Física (Crecimiento de Músculo vs Grasa) */}
-        <View style={styles.darkCard}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.cardCategoryText}>COMPOSICIÓN FÍSICA</Text>
-              <Text style={styles.cardMainHeading}>Músculo vs. Grasa</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.updateCompBtn}
-              onPress={() => setShowCompositionModal(true)}>
-              <Feather name="edit-2" size={14} color="#0A0E14" style={{ marginRight: 4 }} />
-              <Text style={styles.updateCompBtnText}>Registrar</Text>
-            </TouchableOpacity>
-          </View>
-          <Text style={styles.cardSubtitle}>
-            Enfoque activo: <Text style={{ color: '#A3E635', fontWeight: '800' }}>{bodyComposition.focus}</Text>
-          </Text>
-
-          <View style={styles.compositionBarsRow}>
-            <View style={styles.compBarCol}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                <Text style={styles.compBarLabel}>Masa Muscular</Text>
-                <Text style={styles.compBarValue}>{bodyComposition.muscleKg} kg</Text>
-              </View>
-              <View style={styles.compBarTrack}>
-                <View
-                  style={[
-                    styles.compBarFill,
-                    { width: `${Math.min(100, Math.round((bodyComposition.muscleKg / userW) * 100))}%`, backgroundColor: '#A3E635' },
-                  ]}
-                />
-              </View>
-              <Text style={styles.compBarSub}>~{Math.round((bodyComposition.muscleKg / userW) * 100)}% de tu peso corporal</Text>
+              <TouchableOpacity
+                style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                onPress={() => setShowSettingsModal(true)}>
+                <Ionicons name="settings-outline" size={22} color={colors.accent} />
+              </TouchableOpacity>
             </View>
 
-            <View style={styles.compBarCol}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                <Text style={styles.compBarLabel}>Grasa Corporal</Text>
-                <Text style={[styles.compBarValue, { color: '#F59E0B' }]}>{bodyComposition.fatPercentage}%</Text>
-              </View>
-              <View style={styles.compBarTrack}>
-                <View
-                  style={[
-                    styles.compBarFill,
-                    { width: `${Math.min(100, bodyComposition.fatPercentage * 2.5)}%`, backgroundColor: '#F59E0B' },
-                  ]}
-                />
-              </View>
-              <Text style={styles.compBarSub}>
-                {bodyComposition.fatPercentage < 15 ? 'Definido' : bodyComposition.fatPercentage < 22 ? 'Saludable' : 'Elevado'}
+            {/* Foto de Perfil & Acción de Editar */}
+            <View style={styles.profileAvatarSection}>
+              <TouchableOpacity
+                style={[styles.avatarWrapper, { borderColor: colors.accent }]}
+                activeOpacity={0.85}
+                onPress={() => setShowAvatarPickerModal(true)}>
+                {profileImage ? (
+                  <Image source={{ uri: profileImage }} style={styles.avatarImage} />
+                ) : (
+                  <View style={[styles.avatarPlaceholder, { backgroundColor: colors.card }]}>
+                    <Text style={[styles.avatarInitials, { color: colors.accent }]}>
+                      {userName ? userName.substring(0, 2).toUpperCase() : 'FL'}
+                    </Text>
+                  </View>
+                )}
+                <View style={[styles.avatarEditBadge, { backgroundColor: colors.accent }]}>
+                  <Feather name="camera" size={14} color="#0A0E14" />
+                </View>
+              </TouchableOpacity>
+
+              <Text style={[styles.profileName, { color: colors.textMain }]}>{userName || 'Atleta FitLife'}</Text>
+              <Text style={[styles.profileMemberSince, { color: colors.textMuted }]}>Miembro desde {memberSince}</Text>
+              <Text style={[styles.profilePronounTag, { color: colors.textSec }]}>
+                {userGender} · Pronombres: {userPronouns}
               </Text>
             </View>
-          </View>
-        </View>
 
-        {/* Selector de Membresía Funcional */}
-        <View style={styles.darkCard}>
-          <Text style={styles.cardCategoryText}>PLAN DE MEMBRESÍA</Text>
-          <Text style={[styles.cardMainHeading, { fontSize: 17 }]}>Elige tu paquete FitLife</Text>
+            {/* Tarjeta de Membresía con Acceso a Costos y Cambio */}
+            <View style={[styles.membershipCompactCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+                <View style={[styles.tierIconBadge, { backgroundColor: colors.accent }]}>
+                  <MaterialCommunityIcons name="crown" size={22} color="#0A0E14" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.tierLabel, { color: colors.textMuted }]}>PLAN ACTIVO ({MEMBERSHIP_PRICING[membershipTier].cost})</Text>
+                  <Text style={[styles.tierCurrentName, { color: colors.textMain }]}>Plan {membershipTier}</Text>
+                </View>
+              </View>
 
-          <View style={styles.membershipOptionsContainer}>
-            {(['Básico', 'Intermedio', 'Pro'] as const).map((tier) => (
               <TouchableOpacity
-                key={tier}
+                style={[styles.tierChangeBtn, { backgroundColor: colors.chip, borderColor: colors.border }]}
+                onPress={() => setShowMembershipModal(true)}>
+                <Text style={[styles.tierChangeBtnText, { color: colors.accent }]}>Cambiar plan</Text>
+                <Feather name="chevron-right" size={16} color={colors.accent} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Módulo Interactivo: Calculadora de Músculo vs Grasa (IMC & % Grasa) */}
+            <View style={[styles.cardBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.cardHeaderRow}>
+                <View>
+                  <Text style={[styles.cardCategoryText, { color: colors.textMuted }]}>EVALUACIÓN CORPORAL</Text>
+                  <Text style={[styles.cardTitleText, { color: colors.textMain }]}>Músculo vs. Grasa (OMS)</Text>
+                </View>
+                <TouchableOpacity
+                  style={[styles.editPencilBtn, { backgroundColor: colors.chip }]}
+                  onPress={() => setShowCalculatorModal(true)}>
+                  <MaterialCommunityIcons name="calculator-variant" size={18} color={colors.accent} />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.compositionMetricsRow}>
+                <View style={[styles.compositionMetricCard, { backgroundColor: colors.chip }]}>
+                  <Text style={[styles.compositionMetricVal, { color: colors.accent }]}>{bodyComposition.muscleKg} kg</Text>
+                  <Text style={[styles.compositionMetricLbl, { color: colors.textMuted }]}>Masa muscular</Text>
+                </View>
+                <View style={[styles.compositionMetricCard, { backgroundColor: colors.chip }]}>
+                  <Text style={[styles.compositionMetricVal, { color: '#38BDF8' }]}>{bodyComposition.fatPercentage}%</Text>
+                  <Text style={[styles.compositionMetricLbl, { color: colors.textMuted }]}>Grasa corporal</Text>
+                </View>
+              </View>
+
+              <View style={[styles.compositionBarTrack, { backgroundColor: colors.chip }]}>
+                <View style={[styles.compositionBarMuscle, { flex: bodyComposition.muscleKg }]} />
+                <View style={[styles.compositionBarFat, { flex: bodyComposition.fatPercentage * 1.5 }]} />
+              </View>
+            </View>
+
+            {/* Formulario de Datos Personales con Estado Guardado Claro */}
+            <View style={[styles.cardBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.cardTitleText, { color: colors.textMain, marginBottom: 12 }]}>Datos personales</Text>
+
+              <Text style={[styles.inputLabel, { color: colors.textSec }]}>Nombre completo</Text>
+              <TextInput
+                style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                value={userName}
+                onChangeText={setUserName}
+                placeholder="Tu nombre completo"
+                placeholderTextColor={colors.textMuted}
+              />
+
+              <Text style={[styles.inputLabel, { color: colors.textSec, marginTop: 10 }]}>Género</Text>
+              <View style={styles.genderRow}>
+                {(['Hombre', 'Mujer', 'Otro'] as Gender[]).map((g) => {
+                  const isSelected = userGender === g;
+                  return (
+                    <TouchableOpacity
+                      key={g}
+                      style={[
+                        styles.genderPill,
+                        { backgroundColor: isSelected ? colors.accent : colors.chip, borderColor: isSelected ? colors.accent : colors.border },
+                      ]}
+                      onPress={() => {
+                        setUserGender(g);
+                        if (g === 'Hombre') setUserPronouns('Él');
+                        else if (g === 'Mujer') setUserPronouns('Ella');
+                        else setUserPronouns('Elle');
+                      }}>
+                      <Text style={[styles.genderPillText, { color: isSelected ? '#0A0E14' : colors.textSec, fontWeight: isSelected ? '800' : '500' }]}>
+                        {g}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.inputLabel, { color: colors.textSec, marginTop: 10 }]}>Pronombres</Text>
+              <TextInput
+                style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                value={userPronouns}
+                onChangeText={setUserPronouns}
+                placeholder="Ej. Él, Ella, Elle"
+                placeholderTextColor={colors.textMuted}
+              />
+
+              <View style={styles.tripleInputRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.inputLabel, { color: colors.textSec }]}>Edad</Text>
+                  <TextInput
+                    style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                    value={userAge}
+                    onChangeText={setUserAge}
+                    keyboardType="numeric"
+                    maxLength={3}
+                  />
+                </View>
+                <View style={{ flex: 1, marginHorizontal: 8 }}>
+                  <Text style={[styles.inputLabel, { color: colors.textSec }]}>Peso (kg)</Text>
+                  <TextInput
+                    style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                    value={userWeight}
+                    onChangeText={setUserWeight}
+                    keyboardType="numeric"
+                    maxLength={4}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.inputLabel, { color: colors.textSec }]}>Altura (cm)</Text>
+                  <TextInput
+                    style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                    value={userHeight}
+                    onChangeText={setUserHeight}
+                    keyboardType="numeric"
+                    maxLength={3}
+                  />
+                </View>
+              </View>
+
+              {/* BOTÓN DE GUARDAR CON ESTADO VISUAL CLARO */}
+              <TouchableOpacity
                 style={[
-                  styles.tierButtonCard,
-                  membershipTier === tier && styles.tierButtonCardActive,
+                  styles.actionButton,
+                  { backgroundColor: profileSaveStatus === 'saved' ? '#10B981' : colors.accent, marginTop: 18 },
                 ]}
-                onPress={() => handleSelectMembershipTier(tier)}>
-                <MaterialCommunityIcons
-                  name={tier === 'Pro' ? 'crown' : tier === 'Intermedio' ? 'shield-star' : 'account-check'}
-                  size={22}
-                  color={membershipTier === tier ? '#0A0E14' : '#A3E635'}
+                onPress={handleSaveProfile}>
+                <Ionicons
+                  name={profileSaveStatus === 'saved' ? 'checkmark-done-circle' : 'checkmark'}
+                  size={20}
+                  color={profileSaveStatus === 'saved' ? '#FFFFFF' : '#0A0E14'}
                 />
-                <Text
-                  style={[
-                    styles.tierButtonTitle,
-                    membershipTier === tier && styles.tierButtonTitleActive,
-                  ]}>
-                  {tier}
-                </Text>
-                <Text
-                  style={[
-                    styles.tierButtonDesc,
-                    membershipTier === tier && { color: '#0A0E14', opacity: 0.8 },
-                  ]}>
-                  {tier === 'Pro' ? 'Acceso 24/7' : tier === 'Intermedio' ? 'Total' : 'Estándar'}
+                <Text style={[styles.actionButtonText, { color: profileSaveStatus === 'saved' ? '#FFFFFF' : '#0A0E14' }]}>
+                  {profileSaveStatus === 'saved' ? '✓ Datos guardados con éxito' : 'Guardar cambios'}
                 </Text>
               </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {/* 3 Métricas: Plan, Sesiones, Semanas */}
-        <View style={styles.profileStatsRow}>
-          <View style={styles.profileStatBox}>
-            <Text style={[styles.profileStatNumber, { color: '#A3E635' }]}>{membershipTier}</Text>
-            <Text style={styles.profileStatSubLabel}>Membresía</Text>
-          </View>
-          <View style={styles.profileStatBox}>
-            <Text style={styles.profileStatNumber}>{progressDays}</Text>
-            <Text style={styles.profileStatSubLabel}>Sesiones</Text>
-          </View>
-          <View style={styles.profileStatBox}>
-            <Text style={styles.profileStatNumber}>0{targetWeeks}</Text>
-            <Text style={styles.profileStatSubLabel}>Semanas</Text>
-          </View>
-        </View>
-
-        {/* Datos Personales con Validación */}
-        <View style={styles.personalDataContainer}>
-          <Text style={styles.personalDataTitle}>Datos personales</Text>
-          <Text style={styles.personalDataSub}>Valores protegidos con límites numéricos biológicos.</Text>
-
-          <Text style={styles.darkInputLabel}>Nombre completo</Text>
-          <View style={styles.darkInputRowWrapper}>
-            <TextInput
-              style={styles.darkTextInput}
-              value={userName}
-              onChangeText={setUserName}
-              maxLength={35}
-              placeholderTextColor="#64748B"
-            />
-            <MaterialCommunityIcons name="shield-check" size={18} color="#A3E635" />
-          </View>
-
-          <View style={styles.threeInputsRow}>
-            <View style={styles.statInputBox}>
-              <Text style={styles.statInputTopLabel}>Edad</Text>
-              <View style={styles.statInputValueRow}>
-                <TextInput
-                  style={styles.statInnerInput}
-                  value={userAge}
-                  onChangeText={setUserAge}
-                  keyboardType="numeric"
-                  maxLength={3}
-                />
-                <Text style={styles.statUnitText}>años</Text>
-              </View>
-            </View>
-
-            <View style={styles.statInputBox}>
-              <Text style={styles.statInputTopLabel}>Peso</Text>
-              <View style={styles.statInputValueRow}>
-                <TextInput
-                  style={styles.statInnerInput}
-                  value={userWeight}
-                  onChangeText={setUserWeight}
-                  keyboardType="numeric"
-                  maxLength={4}
-                />
-                <Text style={styles.statUnitText}>kg</Text>
-              </View>
-            </View>
-
-            <View style={styles.statInputBox}>
-              <Text style={styles.statInputTopLabel}>Altura</Text>
-              <View style={styles.statInputValueRow}>
-                <TextInput
-                  style={styles.statInnerInput}
-                  value={userHeight}
-                  onChangeText={setUserHeight}
-                  keyboardType="numeric"
-                  maxLength={4}
-                />
-                <Text style={styles.statUnitText}>cm</Text>
-              </View>
             </View>
           </View>
-
-          <TouchableOpacity style={styles.neonSaveButton} onPress={handleSaveProfile}>
-            <Ionicons name="checkmark" size={20} color="#0A0E14" style={{ marginRight: 6 }} />
-            <Text style={styles.neonSaveButtonText}>Guardar cambios</Text>
-          </TouchableOpacity>
-
-          <View style={styles.securityLegendRow}>
-            <Ionicons name="lock-closed-outline" size={14} color="#64748B" style={{ marginRight: 6 }} />
-            <Text style={styles.securityLegendText}>Filtro de seguridad y datos protegidos en tu dispositivo.</Text>
-          </View>
-        </View>
-
-        <TouchableOpacity style={styles.darkLogoutBtn} onPress={handleLogout}>
-          <Ionicons name="log-out-outline" size={18} color="#EF4444" style={{ marginRight: 8 }} />
-          <Text style={styles.darkLogoutBtnText}>Cerrar Sesión</Text>
-        </TouchableOpacity>
-
-        <View style={{ height: 110 }} />
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     );
   };
 
-  // ============================================================================
-  // BLOQUE 6: RENDER PRINCIPAL Y MODALES INTERACTIVOS
-  // ============================================================================
   return (
-    <KeyboardAvoidingView
-      style={styles.mainContainer}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.contentArea}>
+    <SafeAreaProvider>
+      <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bg }]} edges={['top', 'left', 'right']}>
+        {/* VISTAS PRINCIPALES */}
         {activeNav === 'Inicio' && renderInicio()}
         {activeNav === 'Rutinas' && renderRutinas()}
         {activeNav === 'Dieta' && renderDieta()}
         {activeNav === 'Perfil' && renderPerfil()}
-      </View>
 
-      {/* 1. MODAL QR REAL */}
-      <Modal visible={showQrModal} animationType="slide" transparent={false} onRequestClose={() => setShowQrModal(false)}>
-        <View style={[styles.mainContainer, { paddingHorizontal: 24, paddingTop: 60 }]}>
-          <View style={styles.headerRow}>
-            <TouchableOpacity onPress={() => setShowQrModal(false)} style={styles.headerIconBtn}>
-              <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
-            </TouchableOpacity>
-            <Text style={styles.headerTitleLarge}>Mi Acceso QR</Text>
-            <View style={{ width: 42 }} />
-          </View>
+        {/* BARRA DE NAVEGACIÓN INFERIOR ELEGANTE */}
+        <View style={[styles.bottomNavBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+          {(['Inicio', 'Rutinas', 'Dieta', 'Perfil'] as const).map((tab) => {
+            const isActive = activeNav === tab;
+            let iconName: any = 'home-outline';
+            if (tab === 'Rutinas') iconName = 'barbell-outline';
+            if (tab === 'Dieta') iconName = 'restaurant-outline';
+            if (tab === 'Perfil') iconName = 'person-outline';
 
-          <View style={[styles.darkCard, { alignItems: 'center', marginTop: 16 }]}>
-            <View style={styles.qrUserHeader}>
-              {profileImage ? (
-                <Image source={{ uri: profileImage }} style={styles.qrAvatarImg} />
-              ) : (
-                <View style={styles.qrAvatarPlaceholder}>
-                  <Ionicons name="person" size={24} color="#94A3B8" />
-                </View>
-              )}
-              <View style={{ marginLeft: 12, flex: 1 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 17, fontWeight: '800' }}>{userName || 'Socio FitLife'}</Text>
-                <Text style={{ color: '#94A3B8', fontSize: 12 }}>Plan {membershipTier} Activo</Text>
-              </View>
-              <View style={styles.pillGreenMini}>
-                <Text style={styles.pillGreenMiniText}>Válido</Text>
-              </View>
-            </View>
+            return (
+              <TouchableOpacity
+                key={tab}
+                style={styles.navTabBtn}
+                onPress={() => setActiveNav(tab)}
+                activeOpacity={0.8}>
+                <Ionicons
+                  name={isActive ? (iconName.replace('-outline', '') as any) : iconName}
+                  size={22}
+                  color={isActive ? colors.accent : colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.navTabLabel,
+                    { color: isActive ? colors.accent : colors.textMuted, fontWeight: isActive ? '800' : '500' },
+                  ]}>
+                  {tab}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
-            <View style={styles.qrCodeContainerBox}>
-              <Image source={{ uri: qrCodeUrl }} style={styles.qrRealImage} />
-            </View>
+        {/* ==================================================================== */}
+        {/* MODAL 1: QR DE ESTATUS REAL DEL USUARIO                             */}
+        {/* ==================================================================== */}
+        <QrStatusModal
+          visible={showQrStatusModal}
+          onClose={() => setShowQrStatusModal(false)}
+          userName={userName}
+          avatarUri={profileImage}
+          membershipTier={membershipTier}
+          memberSince={memberSince}
+          gender={userGender}
+          fitnessGoal={fitnessGoal}
+          userId={currentAccount?.id}
+        />
 
-            <Text style={{ color: '#94A3B8', fontSize: 12, textAlign: 'center', marginVertical: 14 }}>
-              Código dinámico codificado con tu ID ({currentAccount?.id || 'FIT-9021'}) y membresía {membershipTier}.
-            </Text>
+        {/* ==================================================================== */}
+        {/* MODAL 2: CALENTAMIENTO INTERACTIVO GUIADO CON TÉCNICA PASO A PASO    */}
+        {/* ==================================================================== */}
+        <WarmupInteractiveModal
+          visible={showWarmupModal}
+          onClose={() => setShowWarmupModal(false)}
+          onCompleteWarmup={() => {
+            setShowWarmupModal(false);
+            showAlert('¡Calentamiento Listo!', 'Articulaciones preparadas y listas para el entrenamiento.', 'check-circle');
+          }}
+        />
 
-            <View style={styles.validAccessPill}>
-              <MaterialCommunityIcons name="shield-check" size={16} color="#A3E635" style={{ marginRight: 6 }} />
-              <Text style={{ color: '#A3E635', fontSize: 12, fontWeight: '700' }}>
-                Acceso válido • Hoy, 06:00 a 23:00
+        {/* ==================================================================== */}
+        {/* MODAL 3: EVALUACIÓN MÚSCULO VS GRASA (IMC & % GRASA ADULTOS)         */}
+        {/* ==================================================================== */}
+        <Modal visible={showCalculatorModal} animationType="slide">
+          <MuscleFatCalculator
+            initialWeight={userWeight}
+            initialHeight={userHeight}
+            initialAge={userAge}
+            initialGender={userGender}
+            currentComposition={bodyComposition}
+            onSaveComposition={async (newComp) => {
+              setBodyComposition(newComp);
+              setShowCalculatorModal(false);
+              if (currentAccount) {
+                await updateCurrentUserProfile(currentAccount.id, { bodyComposition: newComp });
+              }
+              showAlert('Composición Actualizada', 'Tus métricas de masa muscular y grasa han sido guardadas.', 'check-circle');
+            }}
+            onClose={() => setShowCalculatorModal(false)}
+          />
+        </Modal>
+
+        {/* ==================================================================== */}
+        {/* MODAL 4: CAMBIO DE MEMBRESÍA CON COSTOS Y AVISO DE CAJA             */}
+        {/* ==================================================================== */}
+        <Modal visible={showMembershipModal} transparent animationType="slide" onRequestClose={() => setShowMembershipModal(false)}>
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '90%' }]}>
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 10 }}>
+              <Text style={[styles.modalTitle, { color: colors.textMain }]}>Cambio de Plan de Membresía</Text>
+              <Text style={[styles.modalBodyText, { color: colors.textSec }]}>
+                Selecciona tu nuevo paquete. Al confirmar, deberás pasar a caja a formalizar tu pago:
               </Text>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
-      {/* 2. MODAL DE NOTIFICACIONES */}
-      <Modal visible={showNotificationsModal} transparent={true} animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContentBox}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitleText}>Notificaciones Recientes</Text>
-              <TouchableOpacity onPress={() => setShowNotificationsModal(false)}>
-                <Feather name="x" size={22} color="#94A3B8" />
-              </TouchableOpacity>
-            </View>
+              {(['Básico', 'Intermedio', 'Pro'] as MembershipTier[]).map((tier) => {
+                const isSelected = selectedTierCandidate === tier;
+                const priceInfo = MEMBERSHIP_PRICING[tier];
 
-            <View style={styles.notificationItem}>
-              <MaterialCommunityIcons name="water" size={22} color="#38BDF8" style={{ marginRight: 12 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.notifTitle}>Meta de Hidratación</Text>
-                <Text style={styles.notifSub}>
-                  Llevas {formatLiters(waterMilliliters)} de tu meta diaria ({targetWaterLitersNumber} L).
+                return (
+                  <TouchableOpacity
+                    key={tier}
+                    style={[
+                      styles.membershipSelectCard,
+                      { backgroundColor: isSelected ? colors.chip : colors.card, borderColor: isSelected ? colors.accent : colors.border },
+                    ]}
+                    onPress={() => setSelectedTierCandidate(tier)}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Text style={[styles.membershipSelectTitle, { color: colors.textMain }]}>Plan {tier}</Text>
+                        <Text style={{ color: colors.accent, fontWeight: '800', fontSize: 13 }}>{priceInfo.cost}</Text>
+                      </View>
+                      <Text style={[styles.membershipSelectDesc, { color: colors.textSec }]}>{priceInfo.desc}</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+
+              {/* Aviso de Caja para el usuario */}
+              <View style={styles.cajaNoticeBox}>
+                <Ionicons name="card-outline" size={20} color="#F59E0B" />
+                <Text style={styles.cajaNoticeText}>
+                  Nota importante: Para activar tu cambio al {selectedTierCandidate}, pasa a caja / recepción a pagar tu ajuste de membresía.
                 </Text>
               </View>
-            </View>
 
-            <View style={styles.notificationItem}>
-              <MaterialCommunityIcons name="trophy" size={22} color="#A3E635" style={{ marginRight: 12 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.notifTitle}>Objetivo Activo</Text>
-                <Text style={styles.notifSub}>Enfocado en {fitnessGoal.toUpperCase()} con meta de {targetKcal} kcal.</Text>
-              </View>
-            </View>
-
-            <View style={styles.notificationItem}>
-              <MaterialCommunityIcons name="crown" size={22} color="#F59E0B" style={{ marginRight: 12 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.notifTitle}>Plan de Membresía</Text>
-                <Text style={styles.notifSub}>Tu paquete {membershipTier} te otorga acceso completo al gimnasio.</Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.modalBtnBase, { backgroundColor: '#A3E635', width: '100%', marginTop: 12 }]}
-              onPress={() => setShowNotificationsModal(false)}>
-              <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Entendido</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 3. MODAL DE CALENTAMIENTO */}
-      <Modal visible={showWarmupModal} transparent={true} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContentBox}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitleText}>Calentamiento Dinámico</Text>
-              <TouchableOpacity onPress={() => setShowWarmupModal(false)}>
-                <Feather name="x" size={22} color="#94A3B8" />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.modalBodyText}>5 minutos de activación articular para prevenir lesiones y mejorar tu rendimiento:</Text>
-
-            <View style={{ marginVertical: 10 }}>
-              <Text style={styles.warmupStepItem}>1. Rotación articular de hombros y cuello (60 seg)</Text>
-              <Text style={styles.warmupStepItem}>2. Círculos de cadera y movilidad pélvica (60 seg)</Text>
-              <Text style={styles.warmupStepItem}>3. Balanceos controlados de piernas (60 seg)</Text>
-              <Text style={styles.warmupStepItem}>4. Jumping jacks a ritmo suave (60 seg)</Text>
-              <Text style={styles.warmupStepItem}>5. Sentadillas con peso corporal y respiración (60 seg)</Text>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.modalBtnBase, { backgroundColor: '#A3E635', width: '100%', marginTop: 10 }]}
-              onPress={() => {
-                setShowWarmupModal(false);
-                showAlert('¡Cuerpo Activado!', 'Has completado tus 5 minutos de calentamiento articular.', 'lightning-bolt', '#A3E635');
-              }}>
-              <Text style={{ color: '#0A0E14', fontWeight: '800' }}>✓ ¡Listo para entrenar!</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 4. MODAL DETALLE DE RECETA COMPLETA */}
-      <Modal visible={!!showMealModal} transparent={true} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContentBox, { maxHeight: '90%' }]}>
-            {showMealModal && (
-              <ScrollView showsVerticalScrollIndicator={false}>
-                <Image source={{ uri: showMealModal.image }} style={styles.recipeModalImage} />
-
-                <Text style={[styles.cardCategoryText, { marginTop: 12 }]}>{showMealModal.time} · {showMealModal.title.toUpperCase()}</Text>
-                <Text style={styles.recipeModalTitle}>{showMealModal.subtitle}</Text>
-                <Text style={{ color: '#A3E635', fontSize: 16, fontWeight: '800', marginBottom: 12 }}>
-                  {showMealModal.calories} kcal · {showMealModal.protein}g proteína · {showMealModal.carbs}g carbos · {showMealModal.fat}g grasa
-                </Text>
-
-                <Text style={styles.recipeSubheader}>Ingredientes requeridos:</Text>
-                {showMealModal.ingredients.map((ing, i) => (
-                  <View key={i} style={styles.ingredientRow}>
-                    <Ionicons name="checkmark-circle-outline" size={16} color="#A3E635" style={{ marginRight: 8 }} />
-                    <Text style={styles.ingredientText}>{ing}</Text>
-                  </View>
-                ))}
-
-                <Text style={[styles.recipeSubheader, { marginTop: 14 }]}>Preparación paso a paso:</Text>
-                {showMealModal.steps.map((step, s) => (
-                  <View key={s} style={{ marginBottom: 8 }}>
-                    <Text style={{ color: '#A3E635', fontSize: 12, fontWeight: '700' }}>Paso {s + 1}:</Text>
-                    <Text style={styles.stepInstructionText}>{step}</Text>
-                  </View>
-                ))}
+              {/* BOTONES CONFIRMAR Y CANCELAR DE ALTO CONTRASTE */}
+              <View style={styles.modalButtonsRow}>
+                <TouchableOpacity
+                  style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]}
+                  onPress={() => setShowMembershipModal(false)}>
+                  <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cancelar</Text>
+                </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#A3E635', width: '100%', marginTop: 16 }]}
-                  onPress={() => {
-                    toggleMealCompleted(showMealModal.id);
-                    setShowMealModal(null);
+                  style={[styles.modalBtnPrimary, { backgroundColor: colors.accent }]}
+                  onPress={async () => {
+                    setMembershipTier(selectedTierCandidate);
+                    if (currentAccount) {
+                      await updateCurrentUserProfile(currentAccount.id, { membershipTier: selectedTierCandidate });
+                    }
+                    setShowMembershipModal(false);
+                    showAlert(
+                      'Solicitud de Plan Registrada',
+                      `Has seleccionado el Plan ${selectedTierCandidate} (${MEMBERSHIP_PRICING[selectedTierCandidate].cost}). Por favor pasa a caja a pagar tu ajuste.`,
+                      'cash',
+                      '#A3E635'
+                    );
                   }}>
-                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>
-                    {completedMeals[showMealModal.id] ? 'Desmarcar como consumida' : '✓ Marcar como consumida'}
-                  </Text>
+                  <Text style={{ color: '#0A0E14', fontWeight: '800', flexShrink: 1, textAlign: 'center' }}>Confirmar cambio de plan</Text>
                 </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#1C2430', width: '100%', marginTop: 8 }]}
-                  onPress={() => setShowMealModal(null)}>
-                  <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cerrar</Text>
-                </TouchableOpacity>
+              </View>
               </ScrollView>
-            )}
+            </View>
           </View>
-        </View>
-      </Modal>
+        </Modal>
 
-      {/* 5. MODAL EJERCICIO ACTIVO CON TEMPORIZADOR */}
-      <Modal visible={!!activeExerciseModal} transparent={true} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContentBox, { maxHeight: '90%' }]}>
-            {activeExerciseModal && (
-              <ScrollView showsVerticalScrollIndicator={false}>
-                <Image source={{ uri: activeExerciseModal.image }} style={styles.recipeModalImage} />
-
-                <Text style={[styles.cardCategoryText, { marginTop: 12 }]}>{activeExerciseModal.code}</Text>
-                <Text style={styles.recipeModalTitle}>{activeExerciseModal.title}</Text>
-                <Text style={styles.modalBodyText}>{activeExerciseModal.details}</Text>
-
-                <View style={styles.timerCardBox}>
-                  <Text style={styles.timerTitleLabel}>TEMPORIZADOR DE DESCANSO</Text>
-                  <Text style={styles.timerCountdownNumber}>
-                    00:{exerciseTimer < 10 ? `0${exerciseTimer}` : exerciseTimer}
+        {/* ==================================================================== */}
+        {/* MODAL 5: DETALLE DE RECETA & MARCAR COMIDA YA CONSUMIDA             */}
+        {/* ==================================================================== */}
+        <Modal visible={!!showMealDetailModal} transparent animationType="slide">
+          <View style={styles.modalBackdrop}>
+            {showMealDetailModal && (
+              <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '85%' }]}>
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  <Image source={{ uri: showMealDetailModal.image }} style={styles.recipeDetailImage} />
+                  <Text style={[styles.modalTitle, { color: colors.textMain, marginTop: 12 }]}>
+                    {showMealDetailModal.title}
+                  </Text>
+                  <Text style={[styles.recipeDetailSubtitle, { color: colors.textSec }]}>
+                    {showMealDetailModal.subtitle}
                   </Text>
 
-                  <View style={styles.timerControlsRow}>
+                  <View style={[styles.recipeMacroBar, { backgroundColor: colors.chip }]}>
+                    <Text style={{ color: colors.accent, fontWeight: '800' }}>{showMealDetailModal.calories} kcal</Text>
+                    <Text style={{ color: colors.textSec }}>P: {showMealDetailModal.protein}g</Text>
+                    <Text style={{ color: colors.textSec }}>C: {showMealDetailModal.carbs}g</Text>
+                    <Text style={{ color: colors.textSec }}>G: {showMealDetailModal.fat}g</Text>
+                  </View>
+
+                  <Text style={[styles.recipeSectionHeader, { color: colors.textMain }]}>Ingredientes</Text>
+                  {showMealDetailModal.ingredients.map((ing, i) => (
+                    <Text key={i} style={[styles.recipeBulletText, { color: colors.textSec }]}>
+                      • {ing}
+                    </Text>
+                  ))}
+
+                  <Text style={[styles.recipeSectionHeader, { color: colors.textMain }]}>Preparación</Text>
+                  {showMealDetailModal.steps.map((st, i) => (
+                    <Text key={i} style={[styles.recipeStepText, { color: colors.textSec }]}>
+                      {i + 1}. {st}
+                    </Text>
+                  ))}
+
+                  {/* BOTÓN: YA CONSUMÍ ESTA COMIDA */}
+                  <View style={styles.modalButtonsRow}>
                     <TouchableOpacity
-                      style={[styles.timerControlBtn, { backgroundColor: '#A3E635' }]}
-                      onPress={() => setIsTimerRunning(!isTimerRunning)}>
-                      <Text style={{ color: '#0A0E14', fontWeight: '800' }}>
-                        {isTimerRunning ? 'Pausar' : 'Iniciar'}
+                      style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]}
+                      onPress={() => setShowMealDetailModal(null)}>
+                      <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cerrar</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.modalBtnPrimary,
+                        {
+                          backgroundColor: completedMeals[showMealDetailModal.id] ? colors.chip : colors.accent,
+                          borderWidth: completedMeals[showMealDetailModal.id] ? 1 : 0,
+                          borderColor: colors.accent,
+                        },
+                      ]}
+                      onPress={() => {
+                        toggleMealCompleted(showMealDetailModal.id);
+                        setShowMealDetailModal(null);
+                      }}>
+                      <Ionicons
+                        name={completedMeals[showMealDetailModal.id] ? 'checkmark-circle' : 'checkmark-circle-outline'}
+                        size={18}
+                        color={completedMeals[showMealDetailModal.id] ? colors.accent : '#0A0E14'}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text
+                        style={{
+                          color: completedMeals[showMealDetailModal.id] ? colors.accent : '#0A0E14',
+                          fontWeight: '800',
+                        }}>
+                        {completedMeals[showMealDetailModal.id] ? 'Desmarcar' : '✓ Ya consumí esta comida'}
                       </Text>
                     </TouchableOpacity>
+                  </View>
+                </ScrollView>
+              </View>
+            )}
+          </View>
+        </Modal>
 
-                    <TouchableOpacity
-                      style={[styles.timerControlBtn, { backgroundColor: '#1C2430' }]}
-                      onPress={() => {
-                        setIsTimerRunning(false);
-                        setExerciseTimer(activeExerciseModal.restSeconds || 60);
-                      }}>
-                      <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Reiniciar</Text>
-                    </TouchableOpacity>
+        {/* ==================================================================== */}
+        {/* MODAL 6: AGREGAR RECETA PROPIA CON CÁMARA O GALERÍA                  */}
+        {/* ==================================================================== */}
+        <Modal visible={showAddMealModal} transparent animationType="slide">
+          <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '88%' }]}>
+              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                <Text style={[styles.modalTitle, { color: colors.textMain }]}>+ Agregar Receta Propia</Text>
+
+                <Text style={[styles.inputLabel, { color: colors.textSec }]}>Nombre de la comida</Text>
+                <TextInput
+                  style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                  value={newMealTitle}
+                  onChangeText={setNewMealTitle}
+                  placeholder="Ej. Tostada francesa con frutos del bosque"
+                  placeholderTextColor={colors.textMuted}
+                />
+
+                <Text style={[styles.inputLabel, { color: colors.textSec }]}>Descripción breve</Text>
+                <TextInput
+                  style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                  value={newMealSubtitle}
+                  onChangeText={setNewMealSubtitle}
+                  placeholder="Ej. Desayuno alto en proteína y fibra"
+                  placeholderTextColor={colors.textMuted}
+                />
+
+                {/* Foto con Cámara o Galería */}
+                <Text style={[styles.inputLabel, { color: colors.textSec, marginTop: 8 }]}>Foto de la comida</Text>
+                <View style={styles.mealPhotoOptionRow}>
+                  <TouchableOpacity style={styles.photoChoiceBtn} onPress={() => handlePickMealPhoto(true)}>
+                    <Ionicons name="camera" size={18} color="#A3E635" />
+                    <Text style={styles.photoChoiceBtnText}>Tomar foto</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.photoChoiceBtn} onPress={() => handlePickMealPhoto(false)}>
+                    <Ionicons name="images" size={18} color="#A3E635" />
+                    <Text style={styles.photoChoiceBtnText}>Elegir galería</Text>
+                  </TouchableOpacity>
+                </View>
+                {newMealImage ? (
+                  <Image source={{ uri: newMealImage }} style={styles.newMealPreviewImg} />
+                ) : null}
+
+                <View style={styles.tripleInputRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: colors.textSec }]}>Kcal</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                      value={newMealCalories}
+                      onChangeText={setNewMealCalories}
+                      keyboardType="numeric"
+                    />
+                  </View>
+                  <View style={{ flex: 1, marginHorizontal: 6 }}>
+                    <Text style={[styles.inputLabel, { color: colors.textSec }]}>Proteína (g)</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                      value={newMealProtein}
+                      onChangeText={setNewMealProtein}
+                      keyboardType="numeric"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: colors.textSec }]}>Carbos (g)</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                      value={newMealCarbs}
+                      onChangeText={setNewMealCarbs}
+                      keyboardType="numeric"
+                    />
                   </View>
                 </View>
 
-                <Text style={styles.recipeSubheader}>Instrucciones de Técnica:</Text>
-                <Text style={styles.stepInstructionText}>
-                  {activeExerciseModal.instructions || 'Mantén el movimiento controlado, la espalda recta y no apures el tiempo de descanso.'}
-                </Text>
+                <Text style={[styles.inputLabel, { color: colors.textSec }]}>Ingredientes (separados por coma)</Text>
+                <TextInput
+                  style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain, minHeight: 50 }]}
+                  value={newMealIngredients}
+                  onChangeText={setNewMealIngredients}
+                  placeholder="Pan de masa madre, claras de huevo, canela, fresas"
+                  placeholderTextColor={colors.textMuted}
+                  multiline
+                />
 
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#A3E635', width: '100%', marginTop: 16 }]}
-                  onPress={() => {
-                    setTodayExercises((prev) =>
-                      prev.map((e) => (e.id === activeExerciseModal.id ? { ...e, completed: true } : e))
-                    );
-                    setActiveExerciseModal(null);
-                    showAlert('Ejercicio Completado', `¡Buen trabajo con "${activeExerciseModal.title}"!`, 'check-circle', '#A3E635');
-                  }}>
-                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>✓ Marcar Ejercicio Completado</Text>
-                </TouchableOpacity>
+                <View style={styles.modalButtonsRow}>
+                  <TouchableOpacity
+                    style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]}
+                    onPress={() => setShowAddMealModal(false)}>
+                    <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cancelar</Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#1C2430', width: '100%', marginTop: 8 }]}
-                  onPress={() => setActiveExerciseModal(null)}>
-                  <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cerrar</Text>
-                </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.modalBtnPrimary, { backgroundColor: colors.accent }]}
+                    onPress={handleSaveCustomMeal}>
+                    <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Confirmar y Guardar</Text>
+                  </TouchableOpacity>
+                </View>
               </ScrollView>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        {/* ==================================================================== */}
+        {/* MODAL 7: CONFIRMAR AGUA (+250 ml)                                    */}
+        {/* ==================================================================== */}
+        <Modal visible={showWaterConfirmModal} transparent animationType="fade">
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Ionicons name="water" size={44} color="#38BDF8" style={{ alignSelf: 'center', marginBottom: 12 }} />
+              <Text style={[styles.modalTitle, { color: colors.textMain }]}>Registrar hidratación</Text>
+              <Text style={[styles.modalBodyText, { color: colors.textSec }]}>
+                ¿Deseas registrar un vaso de agua (+250 ml)?
+              </Text>
+              <View style={styles.modalButtonsRow}>
+                <TouchableOpacity
+                  style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]}
+                  onPress={() => setShowWaterConfirmModal(false)}>
+                  <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cancelar</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modalBtnPrimary, { backgroundColor: '#38BDF8' }]}
+                  onPress={handleConfirmWater}>
+                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Confirmar (+250 ml)</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+
+        {/* ==================================================================== */}
+        {/* MODAL 8: CAMBIAR FOTO DE PERFIL (CÁMARA / GALERÍA)                  */}
+        {/* ==================================================================== */}
+        <Modal visible={showAvatarPickerModal} transparent animationType="slide">
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.modalTitle, { color: colors.textMain }]}>Cambiar foto de perfil</Text>
+              <Text style={[styles.modalBodyText, { color: colors.textSec }]}>
+                Elige cómo deseas actualizar tu foto de socio:
+              </Text>
+
+              <TouchableOpacity style={[styles.actionOptionBtn, { backgroundColor: colors.chip }]} onPress={handleTakePhoto}>
+                <Ionicons name="camera" size={22} color={colors.accent} />
+                <Text style={[styles.actionOptionText, { color: colors.textMain }]}>Tomar foto con la cámara</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={[styles.actionOptionBtn, { backgroundColor: colors.chip, marginTop: 8 }]} onPress={handlePickFromGallery}>
+                <Ionicons name="images" size={22} color={colors.accent} />
+                <Text style={[styles.actionOptionText, { color: colors.textMain }]}>Elegir desde la galería</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalBtnSecondary, { backgroundColor: colors.chip, marginTop: 14 }]}
+                onPress={() => setShowAvatarPickerModal(false)}>
+                <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cancelar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* ==================================================================== */}
+        {/* MODAL 9: CREAR EJERCICIO EN BIBLIOTECA                              */}
+        {/* ==================================================================== */}
+        <Modal visible={showAddLibraryModal} transparent animationType="slide">
+          <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '88%' }]}>
+              <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                <Text style={[styles.modalTitle, { color: colors.textMain }]}>+ Nuevo Ejercicio en Biblioteca</Text>
+
+                <Text style={[styles.inputLabel, { color: colors.textSec }]}>Título del ejercicio</Text>
+                <TextInput
+                  style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                  value={newExTitle}
+                  onChangeText={setNewExTitle}
+                  placeholder="Ej. Prensa de piernas inclinada"
+                  placeholderTextColor={colors.textMuted}
+                />
+
+                <View style={styles.tripleInputRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: colors.textSec }]}>Series</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                      value={newExSets}
+                      onChangeText={setNewExSets}
+                      keyboardType="numeric"
+                    />
+                  </View>
+                  <View style={{ flex: 1.5, marginHorizontal: 6 }}>
+                    <Text style={[styles.inputLabel, { color: colors.textSec }]}>Reps</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                      value={newExReps}
+                      onChangeText={setNewExReps}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.inputLabel, { color: colors.textSec }]}>Minutos</Text>
+                    <TextInput
+                      style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                      value={newExMinutes}
+                      onChangeText={setNewExMinutes}
+                      keyboardType="numeric"
+                    />
+                  </View>
+                </View>
+
+                <Text style={[styles.inputLabel, { color: colors.textSec, marginTop: 8 }]}>Instrucciones de técnica</Text>
+                <TextInput
+                  style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain, minHeight: 60 }]}
+                  value={newExDescription}
+                  onChangeText={setNewExDescription}
+                  placeholder="Describe la ejecución adecuada"
+                  placeholderTextColor={colors.textMuted}
+                  multiline
+                />
+
+                <View style={styles.modalButtonsRow}>
+                  <TouchableOpacity
+                    style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]}
+                    onPress={() => setShowAddLibraryModal(false)}>
+                    <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cancelar</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.modalBtnPrimary, { backgroundColor: colors.accent }]}
+                    onPress={handleSaveCustomExercise}>
+                    <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Confirmar y Crear</Text>
+                  </TouchableOpacity>
+                </View>
+              </ScrollView>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        {/* ==================================================================== */}
+        {/* MODAL 10: AJUSTES & TEMA CLARO/OSCURO                                */}
+        {/* ==================================================================== */}
+        <Modal visible={showSettingsModal} transparent animationType="slide">
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.modalTitle, { color: colors.textMain }]}>Ajustes & Privacidad</Text>
+
+              <View style={[styles.settingsItemRow, { borderBottomColor: colors.border }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <Ionicons name={isDark ? 'moon-outline' : 'sunny-outline'} size={22} color={colors.accent} />
+                  <Text style={[styles.settingsItemTitle, { color: colors.textMain }]}>
+                    {isDark ? 'Modo Oscuro' : 'Modo Claro'}
+                  </Text>
+                </View>
+                <Switch
+                  value={!isDark}
+                  onValueChange={async (val) => {
+                    const next: ThemeMode = val ? 'light' : 'dark';
+                    setThemeMode(next);
+                    if (currentAccount) await updateCurrentUserProfile(currentAccount.id, { themeMode: next });
+                  }}
+                  trackColor={{ false: colors.chip, true: colors.accent }}
+                  thumbColor={isDark ? '#0A0E14' : '#FFFFFF'}
+                />
+              </View>
+
+              <TouchableOpacity
+                style={[styles.settingsItemRow, { borderBottomColor: colors.border }]}
+                onPress={() => {
+                  setShowSettingsModal(false);
+                  setShowChangePasswordModal(true);
+                }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <Ionicons name="key-outline" size={22} color={colors.accent} />
+                  <Text style={[styles.settingsItemTitle, { color: colors.textMain }]}>Cambiar contraseña</Text>
+                </View>
+                <Feather name="chevron-right" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.settingsItemRow, { borderBottomColor: colors.border }]}
+                onPress={() => {
+                  setShowSettingsModal(false);
+                  showAlert('Cerrar sesión', '¿Deseas salir de tu cuenta?', 'logout', '#EF4444', async () => {
+                    await logoutAccount();
+                    router.replace('/auth');
+                  }, 'Cerrar sesión', true);
+                }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <Ionicons name="log-out-outline" size={22} color={colors.danger} />
+                  <Text style={[styles.settingsItemTitle, { color: colors.danger }]}>Cerrar sesión</Text>
+                </View>
+                <Feather name="chevron-right" size={18} color={colors.danger} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalBtnSecondary, { backgroundColor: colors.chip, marginTop: 14 }]}
+                onPress={() => setShowSettingsModal(false)}>
+                <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* ==================================================================== */}
+        {/* MODAL 11: CAMBIO SEGURO DE CONTRASEÑA                               */}
+        {/* ==================================================================== */}
+        <Modal visible={showChangePasswordModal} transparent animationType="slide">
+          <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '88%' }]}>
+              <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 16 }}>
+              <Text style={[styles.modalTitle, { color: colors.textMain }]}>Cambiar Contraseña</Text>
+
+              <Text style={[styles.inputLabel, { color: colors.textSec }]}>Contraseña actual</Text>
+              <TextInput
+                style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                value={currentPasswordInput}
+                onChangeText={setCurrentPasswordInput}
+                secureTextEntry
+                placeholder="••••••••"
+                placeholderTextColor={colors.textMuted}
+              />
+
+              <Text style={[styles.inputLabel, { color: colors.textSec, marginTop: 10 }]}>Nueva contraseña</Text>
+              <TextInput
+                style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                value={newPasswordInput}
+                onChangeText={setNewPasswordInput}
+                secureTextEntry
+                placeholder="Mínimo 8 caracteres"
+                placeholderTextColor={colors.textMuted}
+              />
+
+              <Text style={[styles.inputLabel, { color: colors.textSec, marginTop: 10 }]}>Confirmar contraseña</Text>
+              <TextInput
+                style={[styles.textInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.textMain }]}
+                value={confirmPasswordInput}
+                onChangeText={setConfirmPasswordInput}
+                secureTextEntry
+                placeholder="Repite la nueva contraseña"
+                placeholderTextColor={colors.textMuted}
+              />
+
+              <View style={styles.modalButtonsRow}>
+                <TouchableOpacity
+                  style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]}
+                  onPress={() => setShowChangePasswordModal(false)}>
+                  <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cancelar</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.modalBtnPrimary, { backgroundColor: colors.accent }]}
+                  onPress={handleChangePassword}>
+                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Confirmar Cambio</Text>
+                </TouchableOpacity>
+              </View>
+              </ScrollView>
+            </View>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        {/* ==================================================================== */}
+        {/* MODAL 12: AVISOS Y NOTIFICACIONES                                   */}
+        {/* ==================================================================== */}
+        <Modal visible={showNotificationsModal} transparent animationType="fade">
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.modalTitle, { color: colors.textMain }]}>Avisos Recientes</Text>
+
+              <View style={[styles.notifItem, { backgroundColor: colors.chip }]}>
+                <Ionicons name="water" size={22} color="#38BDF8" />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.notifTitle, { color: colors.textMain }]}>Meta de hidratación OMS</Text>
+                  <Text style={{ color: colors.textSec, fontSize: 12 }}>
+                    Recomendación calculada para ti: {targets.targetWaterLiters} L / día.
+                  </Text>
+                </View>
+              </View>
+
+              <View style={[styles.notifItem, { backgroundColor: colors.chip }]}>
+                <Ionicons name="trophy" size={22} color={colors.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.notifTitle, { color: colors.textMain }]}>Racha activa semanal</Text>
+                  <Text style={{ color: colors.textSec, fontSize: 12 }}>
+                    Llevas {progressDays} sesiones registradas esta semana.
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.modalBtnPrimary, { backgroundColor: colors.accent, marginTop: 14 }]}
+                onPress={() => setShowNotificationsModal(false)}>
+                <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Confirmar y Entendido</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* Detalle común: sirve tanto para la rutina de hoy como para la biblioteca. */}
+        <Modal visible={!!activeExerciseModal} transparent animationType="slide" onRequestClose={() => setActiveExerciseModal(null)}>
+          <View style={styles.modalBackdrop}>
+            {activeExerciseModal && (
+              <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '90%' }]}>
+                <ScrollView contentContainerStyle={{ paddingBottom: 18 }} showsVerticalScrollIndicator={false}>
+                  <Image source={{ uri: activeExerciseModal.image }} style={styles.recipeDetailImage} />
+                  <Text style={[styles.cardCategoryText, { color: colors.accent, marginTop: 12 }]}>{activeExerciseModal.code}</Text>
+                  <Text style={[styles.modalTitle, { color: colors.textMain }]}>{activeExerciseModal.title}</Text>
+                  <Text style={[styles.modalBodyText, { color: colors.textSec }]}>{activeExerciseModal.details}</Text>
+                  <Text style={[styles.recipeSectionHeader, { color: colors.textMain }]}>Técnica</Text>
+                  <Text style={[styles.modalBodyText, { color: colors.textSec }]}>{activeExerciseModal.instructions}</Text>
+                  <View style={[styles.notifItem, { backgroundColor: colors.chip, justifyContent: 'center', marginTop: 12 }]}>
+                    <Ionicons name="timer-outline" size={22} color={colors.accent} />
+                    <Text style={[styles.notifTitle, { color: colors.textMain }]}>Descanso: {exerciseTimer} segundos</Text>
+                  </View>
+                  <View style={styles.modalButtonsRow}>
+                    <TouchableOpacity style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]} onPress={() => { setIsTimerRunning(false); setExerciseTimer(activeExerciseModal.restSeconds); }}>
+                      <Text style={{ color: colors.textSec, fontWeight: '700' }}>Reiniciar</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.modalBtnPrimary, { backgroundColor: colors.accent }]} onPress={() => setIsTimerRunning((running) => !running)}>
+                      <Text style={{ color: '#0A0E14', fontWeight: '800' }}>{isTimerRunning ? 'Pausar temporizador' : 'Iniciar temporizador'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <TouchableOpacity style={[styles.modalBtnPrimary, { backgroundColor: colors.accent, marginTop: 10 }]} onPress={() => {
+                    if (routineExercises.some((exercise) => exercise.id === activeExerciseModal.id)) {
+                      handleConfirmSingleExercise(activeExerciseModal.id);
+                    }
+                    setActiveExerciseModal(null);
+                    setIsTimerRunning(false);
+                  }}>
+                    <Text style={{ color: '#0A0E14', fontWeight: '800' }}>
+                      {routineExercises.some((exercise) => exercise.id === activeExerciseModal.id) ? 'Confirmar ejercicio' : 'Cerrar detalle'}
+                    </Text>
+                  </TouchableOpacity>
+                </ScrollView>
+              </View>
             )}
           </View>
-        </View>
-      </Modal>
+        </Modal>
 
-      {/* 6. MODAL CREAR EJERCICIO PERSONALIZADO */}
-      <Modal visible={showAddLibraryModal} transparent={true} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContentBox, { maxHeight: '90%' }]}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.modalTitleText}>Crear Ejercicio Personalizado</Text>
-              <Text style={styles.modalBodyText}>Se guardará permanentemente en tu biblioteca con AsyncStorage.</Text>
-
-              <Text style={styles.darkInputLabel}>Nombre del ejercicio</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="Ej. Dominadas supinas"
-                placeholderTextColor="#64748B"
-                value={newExTitle}
-                onChangeText={setNewExTitle}
+        {/* ==================================================================== */}
+        {/* MODAL 13: ALERTA Y CONFIRMACIÓN GENÉRICA                             */}
+        {/* ==================================================================== */}
+        <Modal visible={alertModal.visible} transparent animationType="fade">
+          <View style={styles.modalBackdrop}>
+            <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <MaterialCommunityIcons
+                name={alertModal.icon}
+                size={44}
+                color={alertModal.iconColor}
+                style={{ alignSelf: 'center', marginBottom: 10 }}
               />
-
-              <Text style={styles.darkInputLabel}>Enfoque / Grupo muscular</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="Ej. Espalda y Bíceps"
-                placeholderTextColor="#64748B"
-                value={newExFocus}
-                onChangeText={setNewExFocus}
-              />
-
-              <Text style={styles.darkInputLabel}>Tiempo estimado (minutos)</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="30"
-                placeholderTextColor="#64748B"
-                value={newExMinutes}
-                onChangeText={setNewExMinutes}
-                keyboardType="numeric"
-              />
-
-              <Text style={styles.darkInputLabel}>¿Cómo se hace el ejercicio? (Técnica)</Text>
-              <TextInput
-                style={[styles.modalInput, { height: 80, textAlignVertical: 'top' }]}
-                placeholder="Describe la postura, respiración y precauciones..."
-                placeholderTextColor="#64748B"
-                value={newExDescription}
-                onChangeText={setNewExDescription}
-                multiline
-              />
-
-              <TouchableOpacity style={styles.pickImageBtn} onPress={pickExerciseImage}>
-                <Ionicons name="camera-outline" size={20} color="#A3E635" style={{ marginRight: 8 }} />
-                <Text style={{ color: '#A3E635', fontWeight: '700', fontSize: 13 }}>
-                  {newExImageUri ? '✓ Imagen seleccionada (cambiar)' : 'Adjuntar imagen de referencia'}
-                </Text>
-              </TouchableOpacity>
-
-              {newExImageUri && (
-                <Image source={{ uri: newExImageUri }} style={styles.previewAttachedImage} />
-              )}
+              <Text style={[styles.modalTitle, { color: colors.textMain }]}>{alertModal.title}</Text>
+              <Text style={[styles.modalBodyText, { color: colors.textSec }]}>{alertModal.message}</Text>
 
               <View style={styles.modalButtonsRow}>
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#1C2430', flex: 1 }]}
-                  onPress={() => setShowAddLibraryModal(false)}>
-                  <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cancelar</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#A3E635', flex: 1 }]}
-                  onPress={handleSaveCustomExercise}>
-                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Guardar</Text>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* PETICIÓN 1: MODAL ACCIÓN FOTO DE PERFIL (CÁMARA / GALERÍA LIMPIO) */}
-      <Modal visible={showAvatarPickerModal} transparent={true} animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContentBox}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalTitleText}>Actualizar Foto de Perfil</Text>
-              <TouchableOpacity onPress={() => setShowAvatarPickerModal(false)}>
-                <Feather name="x" size={22} color="#94A3B8" />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.modalBodyText}>Elige cómo deseas capturar o seleccionar tu nueva foto:</Text>
-
-            <TouchableOpacity style={styles.avatarActionOption} onPress={handleTakePhotoWithCamera}>
-              <View style={styles.avatarActionIconCircle}>
-                <MaterialCommunityIcons name="camera" size={22} color="#A3E635" />
-              </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.avatarActionTitle}>Tomar foto con la cámara</Text>
-                <Text style={styles.avatarActionSub}>Abre la cámara y tómate una foto ahora</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color="#94A3B8" />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.avatarActionOption} onPress={handlePickFromGallery}>
-              <View style={styles.avatarActionIconCircle}>
-                <MaterialCommunityIcons name="image-multiple" size={22} color="#A3E635" />
-              </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.avatarActionTitle}>Elegir de la galería</Text>
-                <Text style={styles.avatarActionSub}>Selecciona una imagen de tu dispositivo</Text>
-              </View>
-              <Feather name="chevron-right" size={18} color="#94A3B8" />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.modalBtnBase, { backgroundColor: '#1C2430', width: '100%', marginTop: 8 }]}
-              onPress={() => setShowAvatarPickerModal(false)}>
-              <Text style={{ color: '#94A3B8', fontWeight: '700' }}>Cancelar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      {/* PETICIÓN 3: MODAL REGISTRAR COMPOSICIÓN FÍSICA (MÚSCULO VS GRASA) */}
-      <Modal visible={showCompositionModal} transparent={true} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContentBox, { maxHeight: '90%' }]}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.modalHeaderRow}>
-                <Text style={styles.modalTitleText}>Composición Corporal</Text>
-                <TouchableOpacity onPress={() => setShowCompositionModal(false)}>
-                  <Feather name="x" size={22} color="#94A3B8" />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.modalBodyText}>Registra tu avance de masa muscular y grasa para calibrar tus metas:</Text>
-
-              <Text style={styles.darkInputLabel}>Masa Muscular Estimada (kg)</Text>
-              <TextInput
-                style={styles.modalInput}
-                value={inputMuscleKg}
-                onChangeText={setInputMuscleKg}
-                keyboardType="numeric"
-                placeholder="Ej. 35.0"
-                placeholderTextColor="#64748B"
-              />
-
-              <Text style={styles.darkInputLabel}>Porcentaje de Grasa Corporal (%)</Text>
-              <TextInput
-                style={styles.modalInput}
-                value={inputFatPercentage}
-                onChangeText={setInputFatPercentage}
-                keyboardType="numeric"
-                placeholder="Ej. 17.5"
-                placeholderTextColor="#64748B"
-              />
-
-              <Text style={styles.darkInputLabel}>Enfoque de Composición</Text>
-              <View style={styles.genderSelectorContainer}>
-                {(['Músculo', 'Grasa', 'Recomposición'] as const).map((f) => (
+                {alertModal.showCancel && (
                   <TouchableOpacity
-                    key={f}
-                    style={[styles.genderButton, inputCompFocus === f && styles.genderButtonActive]}
-                    onPress={() => setInputCompFocus(f)}>
-                    <Text style={[styles.genderButtonText, inputCompFocus === f && styles.genderButtonTextActive]}>
-                      {f}
-                    </Text>
+                    style={[styles.modalBtnSecondary, { backgroundColor: colors.chip }]}
+                    onPress={() => setAlertModal((p) => ({ ...p, visible: false }))}>
+                    <Text style={{ color: colors.textSec, fontWeight: '700' }}>Cancelar</Text>
                   </TouchableOpacity>
-                ))}
-              </View>
-
-              <View style={styles.modalButtonsRow}>
+                )}
                 <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#1C2430', flex: 1 }]}
-                  onPress={() => setShowCompositionModal(false)}>
-                  <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cancelar</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#A3E635', flex: 1 }]}
-                  onPress={handleSaveComposition}>
-                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Guardar Medición</Text>
+                  style={[styles.modalBtnPrimary, { backgroundColor: alertModal.iconColor }]}
+                  onPress={() => {
+                    setAlertModal((p) => ({ ...p, visible: false }));
+                    if (alertModal.onConfirm) alertModal.onConfirm();
+                  }}>
+                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>{alertModal.confirmText}</Text>
                 </TouchableOpacity>
               </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* PETICIÓN 5: MODAL AGREGAR COMIDA / RECETA PROPIA */}
-      <Modal visible={showAddMealModal} transparent={true} animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContentBox, { maxHeight: '90%' }]}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={styles.modalHeaderRow}>
-                <Text style={styles.modalTitleText}>Agregar Comida o Receta</Text>
-                <TouchableOpacity onPress={() => setShowAddMealModal(false)}>
-                  <Feather name="x" size={22} color="#94A3B8" />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.modalBodyText}>Guarda tus recetas favoritas en AsyncStorage para que se conserven siempre:</Text>
-
-              <Text style={styles.darkInputLabel}>Nombre del platillo</Text>
-              <TextInput
-                style={styles.modalInput}
-                value={newMealTitle}
-                onChangeText={setNewMealTitle}
-                placeholder="Ej. Omelette con claras y pavo"
-                placeholderTextColor="#64748B"
-              />
-
-              <Text style={styles.darkInputLabel}>Breve descripción</Text>
-              <TextInput
-                style={styles.modalInput}
-                value={newMealSubtitle}
-                onChangeText={setNewMealSubtitle}
-                placeholder="Ej. Alto en proteína y bajo en sodio"
-                placeholderTextColor="#64748B"
-              />
-
-              <Text style={styles.darkInputLabel}>Tiempo de comida</Text>
-              <View style={styles.genderSelectorContainer}>
-                {(['desayuno', 'almuerzo', 'cena', 'snack'] as const).map((cat) => (
-                  <TouchableOpacity
-                    key={cat}
-                    style={[styles.genderButton, newMealCategory === cat && styles.genderButtonActive]}
-                    onPress={() => setNewMealCategory(cat)}>
-                    <Text style={[styles.genderButtonText, newMealCategory === cat && styles.genderButtonTextActive]}>
-                      {cat.toUpperCase()}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <View style={styles.threeInputsRow}>
-                <View style={styles.statInputBox}>
-                  <Text style={styles.statInputTopLabel}>Calorías</Text>
-                  <TextInput
-                    style={styles.statInnerInput}
-                    value={newMealCalories}
-                    onChangeText={setNewMealCalories}
-                    keyboardType="numeric"
-                  />
-                  <Text style={styles.statUnitText}>kcal</Text>
-                </View>
-
-                <View style={styles.statInputBox}>
-                  <Text style={styles.statInputTopLabel}>Proteína</Text>
-                  <TextInput
-                    style={styles.statInnerInput}
-                    value={newMealProtein}
-                    onChangeText={setNewMealProtein}
-                    keyboardType="numeric"
-                  />
-                  <Text style={styles.statUnitText}>g</Text>
-                </View>
-
-                <View style={styles.statInputBox}>
-                  <Text style={styles.statInputTopLabel}>Carbos</Text>
-                  <TextInput
-                    style={styles.statInnerInput}
-                    value={newMealCarbs}
-                    onChangeText={setNewMealCarbs}
-                    keyboardType="numeric"
-                  />
-                  <Text style={styles.statUnitText}>g</Text>
-                </View>
-
-                <View style={styles.statInputBox}>
-                  <Text style={styles.statInputTopLabel}>Grasas</Text>
-                  <TextInput
-                    style={styles.statInnerInput}
-                    value={newMealFat}
-                    onChangeText={setNewMealFat}
-                    keyboardType="numeric"
-                  />
-                  <Text style={styles.statUnitText}>g</Text>
-                </View>
-              </View>
-
-              <Text style={styles.darkInputLabel}>Ingredientes (uno por renglón)</Text>
-              <TextInput
-                style={[styles.modalInput, { height: 70, textAlignVertical: 'top' }]}
-                value={newMealIngredients}
-                onChangeText={setNewMealIngredients}
-                placeholder="4 claras de huevo&#10;50g de pechuga de pavo&#10;1 puñado de espinacas"
-                placeholderTextColor="#64748B"
-                multiline
-              />
-
-              <Text style={styles.darkInputLabel}>Pasos de preparación (uno por renglón)</Text>
-              <TextInput
-                style={[styles.modalInput, { height: 70, textAlignVertical: 'top' }]}
-                value={newMealSteps}
-                onChangeText={setNewMealSteps}
-                placeholder="Batir las claras.&#10;Cocinar en sartén antiadherente por 3 minutos."
-                placeholderTextColor="#64748B"
-                multiline
-              />
-
-              <View style={styles.modalButtonsRow}>
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#1C2430', flex: 1 }]}
-                  onPress={() => setShowAddMealModal(false)}>
-                  <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cancelar</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#A3E635', flex: 1 }]}
-                  onPress={handleSaveCustomMeal}>
-                  <Text style={{ color: '#0A0E14', fontWeight: '800' }}>Guardar Comida</Text>
-                </TouchableOpacity>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* 7. MODAL ALERTAS GENÉRICAS */}
-      <Modal visible={alertModal.visible} transparent={true} animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContentBox}>
-            <MaterialCommunityIcons name={alertModal.icon} size={44} color={alertModal.iconColor} />
-            <Text style={styles.modalTitleText}>{alertModal.title}</Text>
-            <Text style={styles.modalBodyText}>{alertModal.message}</Text>
-
-            <View style={styles.modalButtonsRow}>
-              {alertModal.showCancel && (
-                <TouchableOpacity
-                  style={[styles.modalBtnBase, { backgroundColor: '#1C2430', flex: 1 }]}
-                  onPress={() => setAlertModal((prev) => ({ ...prev, visible: false }))}>
-                  <Text style={{ color: '#94A3B8', fontWeight: '600' }}>Cancelar</Text>
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity
-                style={[styles.modalBtnBase, { backgroundColor: '#A3E635', flex: 1 }]}
-                onPress={() => {
-                  const action = alertModal.onConfirm;
-                  setAlertModal((prev) => ({ ...prev, visible: false }));
-                  if (action && typeof action === 'function') action();
-                }}>
-                <Text style={{ color: '#0A0E14', fontWeight: '800' }}>{alertModal.confirmText}</Text>
-              </TouchableOpacity>
             </View>
           </View>
-        </View>
-      </Modal>
-
-      {/* BARRA INFERIOR DE NAVEGACIÓN */}
-      <View style={styles.bottomTabBar}>
-        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Inicio')}>
-          <Ionicons
-            name={activeNav === 'Inicio' ? 'home' : 'home-outline'}
-            size={22}
-            color={activeNav === 'Inicio' ? '#A3E635' : '#64748B'}
-          />
-          <Text style={[styles.tabBarLabel, activeNav === 'Inicio' && styles.tabBarLabelActive]}>
-            Inicio
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Rutinas')}>
-          <MaterialCommunityIcons
-            name={activeNav === 'Rutinas' ? 'dumbbell' : 'dumbbell'}
-            size={22}
-            color={activeNav === 'Rutinas' ? '#A3E635' : '#64748B'}
-          />
-          <Text style={[styles.tabBarLabel, activeNav === 'Rutinas' && styles.tabBarLabelActive]}>
-            Rutinas
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Dieta')}>
-          <Ionicons
-            name={activeNav === 'Dieta' ? 'restaurant' : 'restaurant-outline'}
-            size={22}
-            color={activeNav === 'Dieta' ? '#A3E635' : '#64748B'}
-          />
-          <Text style={[styles.tabBarLabel, activeNav === 'Dieta' && styles.tabBarLabelActive]}>
-            Dieta
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.tabBarItem} onPress={() => setActiveNav('Perfil')}>
-          <Ionicons
-            name={activeNav === 'Perfil' ? 'person' : 'person-outline'}
-            size={22}
-            color={activeNav === 'Perfil' ? '#A3E635' : '#64748B'}
-          />
-          <Text style={[styles.tabBarLabel, activeNav === 'Perfil' && styles.tabBarLabelActive]}>
-            Perfil
-          </Text>
-        </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
+        </Modal>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
 // ============================================================================
-// BLOQUE 7: HOJA DE ESTILOS COHESIVA (Paleta Exclusiva: #0A0E14, #141A23, #A3E635)
+// HOJA DE ESTILOS MODERNA Y RESPONSIVA
 // ============================================================================
 const styles = StyleSheet.create({
-  mainContainer: {
+  safeArea: {
     flex: 1,
-    backgroundColor: '#0A0E14',
   },
-  contentArea: {
+  centeredContainer: {
     flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 14,
+    fontSize: 14,
+    fontWeight: '500',
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 54,
+    paddingTop: 14,
   },
-  responsiveContentWrapper: {
+  responsiveWrapper: {
     width: '100%',
     maxWidth: 600,
     alignSelf: 'center',
   },
-
-  // Encabezados
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: 16,
   },
-  eyebrowText: {
+  headerDateLabel: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#A3E635',
     letterSpacing: 1.2,
-    marginBottom: 4,
-    textTransform: 'uppercase',
   },
-  headerTitleLarge: {
-    fontSize: 27,
+  headerGreeting: {
+    fontSize: 25,
     fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: -0.6,
+    marginTop: 2,
   },
   headerIconBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#141A23',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    position: 'relative',
-  },
-  notificationDot: {
-    position: 'absolute',
-    top: 10,
-    right: 11,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#A3E635',
-  },
-
-  // Tarjetas principales oscuras
-  darkCard: {
-    backgroundColor: '#141A23',
-    borderRadius: 24,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    marginBottom: 16,
-  },
-  cardTwoColumns: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  cardCategoryText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#A3E635',
-    letterSpacing: 1.1,
-    marginBottom: 6,
-    textTransform: 'uppercase',
-  },
-  cardMainHeading: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: -0.3,
-    marginBottom: 4,
-  },
-  cardSubtitle: {
-    fontSize: 13,
-    color: '#94A3B8',
-    lineHeight: 18,
-    marginBottom: 14,
-  },
-  capacityPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-    marginBottom: 10,
-  },
-  pillGreenDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#A3E635',
-    marginRight: 6,
-  },
-  pillGreenText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  liveCountText: {
-    fontSize: 11,
-    color: '#94A3B8',
-  },
-  mutedDot: {
-    fontWeight: 'bold',
-  },
-
-  // HERO WORKOUT CARD
-  heroWorkoutCard: {
-    height: 185,
-    borderRadius: 24,
-    overflow: 'hidden',
-    position: 'relative',
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    backgroundColor: '#141A23',
-  },
-  heroWorkoutBgImage: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#0A0E14',
-  },
-  heroWorkoutOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(10, 14, 20, 0.85)',
-  },
-  heroWorkoutContent: {
-    flex: 1,
-    padding: 16,
-    justifyContent: 'space-between',
-  },
-  heroBadgeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  heroCategoryPill: {
-    backgroundColor: 'rgba(163, 230, 53, 0.16)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(163, 230, 53, 0.35)',
-  },
-  heroCategoryPillText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#A3E635',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
-  heroTimeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  heroTimeBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  heroWorkoutTitle: {
-    fontSize: 21,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: -0.4,
-  },
-  heroWorkoutMeta: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#A3E635',
-    letterSpacing: 0.6,
-    marginTop: 4,
-  },
-  heroWorkoutBtnRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  heroActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#A3E635',
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-  },
-  heroActionBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#0A0E14',
-  },
-
-  // Selector de Objetivos
-  goalButtonsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 4,
-  },
-  goalButtonCard: {
-    flex: 1,
-    backgroundColor: '#0A0E14',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    paddingVertical: 14,
-    paddingHorizontal: 6,
-    alignItems: 'center',
-  },
-  goalButtonCardActive: {
-    backgroundColor: '#A3E635',
-    borderColor: '#A3E635',
-  },
-  goalButtonTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginTop: 6,
-    textAlign: 'center',
-  },
-  goalButtonTitleActive: {
-    color: '#0A0E14',
-  },
-  goalButtonDesc: {
-    fontSize: 10,
-    color: '#94A3B8',
-    marginTop: 2,
-    textAlign: 'center',
-  },
-
-  // Anillo de ocupación
-  circleProgressRing: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    borderWidth: 5,
-    borderColor: '#A3E635',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#0A0E14',
-  },
-  circlePercentNumber: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  circlePercentLabel: {
-    fontSize: 9,
-    color: '#94A3B8',
-    marginTop: -2,
-  },
-
-  // Botón QR Neón
-  neonQrButton: {
-    backgroundColor: '#A3E635',
-    borderRadius: 18,
-    paddingVertical: 16,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  neonQrContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  neonQrText: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0A0E14',
-  },
-
-  // 2 Tarjetas (Calentar & Agua)
-  twoCardsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  squareCard: {
-    flex: 1,
-    backgroundColor: '#141A23',
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    marginRight: 8,
-  },
-  squareCardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 18,
-  },
-  subtleIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: 'rgba(163, 230, 53, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  circlePlusBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: '#A3E635',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  squareCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    marginBottom: 2,
-  },
-  squareCardSub: {
-    fontSize: 12,
-    color: '#94A3B8',
-  },
-
-  // Motivación Sigue Sumando
-  darkCardMotivation: {
-    backgroundColor: '#141A23',
-    borderRadius: 24,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    marginBottom: 20,
-  },
-  motivationHeading: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginVertical: 4,
-    lineHeight: 22,
-  },
-  motivationSub: {
-    fontSize: 11,
-    color: '#94A3B8',
-    marginTop: 2,
-  },
-  lightningCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(163, 230, 53, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  progressBarTrack: {
-    height: 6,
-    backgroundColor: '#1C2430',
-    borderRadius: 3,
-    marginTop: 16,
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: '#A3E635',
-    borderRadius: 3,
-  },
-
-  // RUTINAS: Tabs Cápsula
-  capsuleTabsContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#141A23',
-    borderRadius: 25,
-    padding: 4,
-    marginBottom: 18,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  capsuleTab: {
-    flex: 1,
-    paddingVertical: 9,
-    alignItems: 'center',
-    borderRadius: 20,
-  },
-  capsuleTabActive: {
-    backgroundColor: '#A3E635',
-  },
-  capsuleTabText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#94A3B8',
-  },
-  capsuleTabTextActive: {
-    color: '#0A0E14',
-    fontWeight: '800',
-  },
-  weekBadge: {
-    backgroundColor: '#141A23',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  weekBadgeText: {
-    fontSize: 11,
-    color: '#A3E635',
-    fontWeight: '700',
-  },
-  sessionHeroCard: {
-    height: 170,
-    borderRadius: 24,
-    overflow: 'hidden',
-    position: 'relative',
-    marginBottom: 18,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    backgroundColor: '#141A23',
-  },
-  sessionHeroBgImage: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#0A0E14',
-  },
-  sessionHeroOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(10, 14, 20, 0.85)',
-  },
-  sessionHeroContent: {
-    flex: 1,
-    padding: 16,
-    justifyContent: 'space-between',
-  },
-  sessionHeroTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: -0.4,
-  },
-  sessionHeroMeta: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#A3E635',
-    letterSpacing: 0.6,
-    marginTop: 4,
-  },
-  listSectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-    marginTop: 4,
-  },
-  sectionTitleDark: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  sectionCountText: {
-    fontSize: 12,
-    color: '#94A3B8',
-  },
-  exerciseCardItem: {
-    backgroundColor: '#141A23',
-    borderRadius: 20,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  exerciseImageThumb: {
-    width: 72,
-    height: 72,
-    borderRadius: 14,
-    backgroundColor: '#1C2430',
-  },
-  exerciseInfoContainer: {
-    flex: 1,
-    marginLeft: 14,
-  },
-  exerciseCategoryCode: {
-    fontSize: 9,
-    fontWeight: '700',
-    color: '#94A3B8',
-    letterSpacing: 0.8,
-  },
-  exerciseMainName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    marginTop: 2,
-  },
-  exerciseSeriesReps: {
-    fontSize: 12,
-    color: '#94A3B8',
-    marginTop: 2,
-  },
-  exerciseActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 8,
-  },
-  exerciseStartBtn: {
-    backgroundColor: '#A3E635',
-    borderRadius: 10,
-    paddingVertical: 5,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  exerciseStartBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0A0E14',
-  },
-  exerciseRestTime: {
-    fontSize: 11,
-    color: '#64748B',
-  },
-  finishWorkoutNeonBtn: {
-    backgroundColor: '#A3E635',
-    borderRadius: 16,
-    paddingVertical: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  finishWorkoutNeonBtnText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0A0E14',
-  },
-  finishWorkoutCompletedBtn: {
-    backgroundColor: '#141A23',
-    borderWidth: 1.5,
-    borderColor: '#A3E635',
-  },
-  finishWorkoutCompletedBtnText: {
-    color: '#A3E635',
-  },
-  neonSecondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#A3E635',
-    borderRadius: 14,
-    paddingVertical: 12,
-    marginBottom: 16,
-    backgroundColor: 'rgba(163, 230, 53, 0.08)',
-  },
-  neonSecondaryBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#A3E635',
-  },
-  weeklyPlanCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#0A0E14',
-    padding: 12,
-    borderRadius: 14,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  weeklyDayCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(163, 230, 53, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weeklyDayTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  weeklyDaySub: {
-    fontSize: 11,
-    color: '#94A3B8',
-    marginTop: 2,
-  },
-
-  // NUTRICIÓN
-  pillGreenMini: {
-    backgroundColor: 'rgba(163, 230, 53, 0.15)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  pillGreenMiniText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#A3E635',
-  },
-  caloriesNumberRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    marginTop: 10,
-  },
-  caloriesGiantNumber: {
-    fontSize: 34,
-    fontWeight: '900',
-    color: '#FFFFFF',
-    letterSpacing: -1,
-  },
-  caloriesTotalGoalText: {
-    fontSize: 14,
-    color: '#94A3B8',
-    marginLeft: 6,
-  },
-  caloriesRemainingGoalText: {
-    fontSize: 11,
-    color: '#A3E635',
-    marginTop: 10,
-    fontWeight: '600',
-  },
-  macroBarsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 18,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#1C2430',
-  },
-  macroCol: {
-    flex: 1,
-  },
-  macroColorDotRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  macroBarIndicator: {
-    width: 14,
-    height: 4,
-    borderRadius: 2,
-    marginRight: 6,
-  },
-  macroLabelText: {
-    fontSize: 11,
-    color: '#94A3B8',
-  },
-  macroCurrentValue: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  macroGoalValue: {
-    fontSize: 11,
-    color: '#64748B',
-  },
-  mealCardItem: {
-    backgroundColor: '#141A23',
-    borderRadius: 20,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  mealCardItemDone: {
-    borderColor: 'rgba(163, 230, 53, 0.4)',
-  },
-  mealThumb: {
-    width: 64,
-    height: 64,
-    borderRadius: 14,
-    backgroundColor: '#1C2430',
-  },
-  mealTextWrapper: {
-    flex: 1,
-    marginLeft: 14,
-  },
-  mealTitleBold: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  customMealBadge: {
-    backgroundColor: 'rgba(163, 230, 53, 0.15)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    marginLeft: 8,
-  },
-  customMealBadgeText: {
-    color: '#A3E635',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  mealDescription: {
-    fontSize: 12,
-    color: '#94A3B8',
-    marginTop: 2,
-  },
-  mealCaloriesMeta: {
-    fontSize: 10,
-    color: '#64748B',
-    marginTop: 4,
-  },
-  checkCircleBtn: {
-    padding: 4,
-  },
-
-  // PERFIL & GÉNERO
-  profileAvatarHero: {
-    alignItems: 'center',
-    marginVertical: 16,
-  },
-  avatarGlowCircle: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    borderWidth: 2.5,
-    borderColor: '#A3E635',
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-    marginBottom: 8,
-  },
-  avatarImgReal: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: '#1C2430',
-  },
-  avatarDefaultPlaceholder: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: '#141A23',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pencilEditBadge: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: '#A3E635',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#0A0E14',
-  },
-  profileHeroName: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  profileHeroSub: {
-    fontSize: 12,
-    color: '#94A3B8',
-    marginTop: 2,
-  },
-  changePhotoPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(163, 230, 53, 0.1)',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 14,
-    marginTop: 8,
-  },
-  changePhotoPillText: {
-    color: '#A3E635',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  genderSelectorContainer: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 4,
-  },
-  genderButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#0A0E14',
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  genderButtonActive: {
-    backgroundColor: '#A3E635',
-    borderColor: '#A3E635',
-  },
-  genderButtonText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#94A3B8',
-    marginLeft: 6,
-  },
-  genderButtonTextActive: {
-    color: '#0A0E14',
-  },
-
-  // COMPOSICIÓN FÍSICA (MÚSCULO VS GRASA)
-  updateCompBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#A3E635',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
-  },
-  updateCompBtnText: {
-    color: '#0A0E14',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  compositionBarsRow: {
-    marginTop: 6,
-    gap: 12,
-  },
-  compBarCol: {
-    backgroundColor: '#0A0E14',
-    padding: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  compBarLabel: {
-    fontSize: 12,
-    color: '#94A3B8',
-    fontWeight: '600',
-  },
-  compBarValue: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#A3E635',
-  },
-  compBarTrack: {
-    height: 6,
-    backgroundColor: '#1C2430',
-    borderRadius: 3,
-    marginVertical: 6,
-    overflow: 'hidden',
-  },
-  compBarFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  compBarSub: {
-    fontSize: 10,
-    color: '#64748B',
-  },
-
-  // MEMBRESÍA
-  membershipOptionsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 12,
-  },
-  tierButtonCard: {
-    flex: 1,
-    backgroundColor: '#0A0E14',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginHorizontal: 3,
-  },
-  tierButtonCardActive: {
-    backgroundColor: '#A3E635',
-    borderColor: '#A3E635',
-  },
-  tierButtonTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginTop: 4,
-  },
-  tierButtonTitleActive: {
-    color: '#0A0E14',
-  },
-  tierButtonDesc: {
-    fontSize: 10,
-    color: '#94A3B8',
-    marginTop: 2,
-  },
-  profileStatsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 20,
-  },
-  profileStatBox: {
-    flex: 1,
-    backgroundColor: '#141A23',
-    borderRadius: 18,
-    paddingVertical: 16,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    marginHorizontal: 4,
-  },
-  profileStatNumber: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  profileStatSubLabel: {
-    fontSize: 11,
-    color: '#94A3B8',
-    marginTop: 4,
-  },
-  personalDataContainer: {
-    backgroundColor: '#141A23',
-    borderRadius: 24,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    marginBottom: 16,
-  },
-  personalDataTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  personalDataSub: {
-    fontSize: 12,
-    color: '#94A3B8',
-    marginBottom: 16,
-    marginTop: 2,
-  },
-  darkInputLabel: {
-    fontSize: 12,
-    color: '#94A3B8',
-    marginBottom: 6,
-  },
-  darkInputRowWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#0A0E14',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#263040',
-    paddingHorizontal: 14,
-    height: 48,
-    marginBottom: 16,
-  },
-  darkTextInput: {
-    flex: 1,
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  threeInputsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    gap: 6,
-  },
-  statInputBox: {
-    flex: 1,
-    backgroundColor: '#0A0E14',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#263040',
-    padding: 10,
-    alignItems: 'center',
-  },
-  statInputTopLabel: {
-    fontSize: 10,
-    color: '#94A3B8',
-    marginBottom: 4,
-  },
-  statInputValueRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  statInnerInput: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-    minWidth: 28,
-    textAlign: 'center',
-  },
-  statUnitText: {
-    color: '#94A3B8',
-    fontSize: 11,
-    marginLeft: 3,
-  },
-  neonSaveButton: {
-    backgroundColor: '#A3E635',
-    borderRadius: 16,
-    paddingVertical: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  neonSaveButtonText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0A0E14',
-  },
-  securityLegendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 14,
-  },
-  securityLegendText: {
-    fontSize: 11,
-    color: '#64748B',
-  },
-  darkLogoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 14,
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.25)',
-  },
-  darkLogoutBtnText: {
-    color: '#EF4444',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-
-  // QR Modal
-  qrUserHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    width: '100%',
-    marginBottom: 18,
-  },
-  qrAvatarImg: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 2,
-    borderColor: '#A3E635',
-    backgroundColor: '#1C2430',
-  },
-  qrAvatarPlaceholder: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#0A0E14',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#A3E635',
-  },
-  qrCodeContainerBox: {
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  qrRealImage: {
-    width: 220,
-    height: 220,
-    backgroundColor: '#FFFFFF',
-  },
-  validAccessPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(163, 230, 53, 0.12)',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(163, 230, 53, 0.25)',
-  },
-
-  // Modales generales
-  modalHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    width: '100%',
-    marginBottom: 16,
-  },
-  notificationItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#0A0E14',
-    padding: 12,
-    borderRadius: 14,
-    marginBottom: 10,
-    width: '100%',
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  notifTitle: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  notifSub: {
-    color: '#94A3B8',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  warmupStepItem: {
-    fontSize: 12,
-    color: '#94A3B8',
-    marginBottom: 6,
-  },
-  recipeModalImage: {
-    width: '100%',
-    height: 180,
-    borderRadius: 16,
-    backgroundColor: '#1C2430',
-  },
-  recipeModalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginBottom: 4,
-  },
-  recipeSubheader: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  ingredientRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  ingredientText: {
-    color: '#94A3B8',
-    fontSize: 13,
-  },
-  stepInstructionText: {
-    color: '#94A3B8',
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  timerCardBox: {
-    backgroundColor: '#0A0E14',
-    borderRadius: 16,
-    padding: 16,
-    alignItems: 'center',
-    marginVertical: 12,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  timerTitleLabel: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  timerCountdownNumber: {
-    color: '#A3E635',
-    fontSize: 44,
-    fontWeight: '900',
-    marginVertical: 4,
-  },
-  timerControlsRow: {
-    flexDirection: 'row',
-    marginTop: 8,
-  },
-  timerControlBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-    marginHorizontal: 6,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalContentBox: {
-    backgroundColor: '#141A23',
-    borderRadius: 24,
-    padding: 20,
-    width: '100%',
-    maxWidth: 500,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-  },
-  modalTitleText: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    textAlign: 'center',
-  },
-  modalBodyText: {
-    fontSize: 13,
-    color: '#94A3B8',
-    textAlign: 'center',
-    lineHeight: 18,
-    marginVertical: 10,
-  },
-  modalButtonsRow: {
-    flexDirection: 'row',
-    width: '100%',
-    gap: 10,
-    marginTop: 14,
-  },
-  modalBtnBase: {
-    paddingVertical: 14,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalInput: {
-    backgroundColor: '#0A0E14',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#263040',
-    color: '#FFFFFF',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    marginBottom: 10,
-  },
-  pickImageBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(163, 230, 53, 0.1)',
-    borderWidth: 1,
-    borderColor: 'rgba(163, 230, 53, 0.3)',
-    borderRadius: 12,
-    paddingVertical: 12,
-    marginBottom: 10,
-  },
-  previewAttachedImage: {
-    width: '100%',
-    height: 120,
-    borderRadius: 12,
-    marginBottom: 10,
-    backgroundColor: '#1C2430',
-  },
-
-  // Modal selector de Avatar
-  avatarActionOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#0A0E14',
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#1C2430',
-    marginBottom: 10,
-  },
-  avatarActionIconCircle: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(163, 230, 53, 0.12)',
-    alignItems: 'center',
+    borderWidth: 1,
     justifyContent: 'center',
+    alignItems: 'center',
   },
-  avatarActionTitle: {
-    color: '#FFFFFF',
+  focusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 14,
+    gap: 8,
+  },
+  focusBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  cardBox: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 14,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  cardCategoryText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  cardTitleText: {
+    fontSize: 18,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  cardSubtitleText: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  aforoBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
+    gap: 6,
+  },
+  aforoDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  aforoStatusText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  occupancyCircle: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    borderWidth: 3,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  occupancyNumber: {
+    fontSize: 20,
+    fontWeight: '900',
+  },
+  occupancyLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  cardFooterDivider: {
+    marginTop: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  cardFooterText: {
+    fontSize: 12,
+  },
+  cardFooterTag: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  qrAccessCard: {
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  qrAccessLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  qrAccessTitle: {
+    color: '#0A0E14',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  dualCardRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 14,
+  },
+  smallCard: {
+    flex: 1,
+    minWidth: 140,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+  },
+  smallCardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  plusIconCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  smallCardTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: 10,
+  },
+  smallCardSubtitle: {
+    fontSize: 12,
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  goalSelectorRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 12,
+  },
+  goalOptionPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  goalOptionPillText: {
+    fontSize: 13,
+  },
+  progressBarTrack: {
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginTop: 12,
+  },
+  progressBarFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  actionButton: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 12,
+    paddingVertical: 14,
+    gap: 8,
+  },
+  actionButtonText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  weekBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  weekBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  tabsRow: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 4,
+    marginBottom: 16,
+  },
+  tabButton: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 8,
+  },
+  tabButtonText: {
+    fontSize: 13,
+  },
+  warmupBannerBtn: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 14,
+  },
+  warmupBannerTitle: {
     fontSize: 14,
     fontWeight: '700',
   },
-  avatarActionSub: {
-    color: '#94A3B8',
-    fontSize: 11,
+  warmupBannerSub: {
+    fontSize: 12,
     marginTop: 2,
   },
-
-  // BARRA INFERIOR
-  bottomTabBar: {
+  exerciseCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 12,
+    overflow: 'hidden',
+  },
+  exerciseImage: {
+    width: '100%',
+    height: 140,
+  },
+  exerciseContent: {
+    padding: 14,
+  },
+  exerciseHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  exerciseCode: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  supersetTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  supersetTagText: {
+    color: '#0A0E14',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  exerciseTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    marginTop: 4,
+  },
+  exerciseDetails: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  exerciseInstructionsPreview: {
+    fontSize: 12,
+    marginTop: 6,
+    lineHeight: 16,
+  },
+  exerciseActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    gap: 10,
+  },
+  startExerciseBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 10,
+    gap: 6,
+  },
+  startExerciseBtnText: {
+    color: '#0A0E14',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  checkExerciseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    gap: 4,
+  },
+  checkExerciseBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  addCustomBtn: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 12,
+    paddingVertical: 12,
+    marginBottom: 14,
+    gap: 8,
+  },
+  addCustomBtnText: {
+    color: '#0A0E14',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  emptyBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 24,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  emptyBoxTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginTop: 10,
+  },
+  emptyBoxText: {
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  nutritionHeroCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+  },
+  nutritionHeroHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  nutritionHeroLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  nutritionGoalBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  nutritionGoalBadgeText: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  nutritionCaloriesRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    marginTop: 6,
+    gap: 6,
+  },
+  nutritionCaloriesBig: {
+    fontSize: 34,
+    fontWeight: '900',
+  },
+  nutritionCaloriesTarget: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  macroBreakdownRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 16,
+    paddingTop: 12,
+  },
+  macroCol: {
+    alignItems: 'center',
+  },
+  macroLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  macroValue: {
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  macroTarget: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  sectionHeading: {
+    fontSize: 17,
+    fontWeight: '800',
+    marginBottom: 10,
+  },
+  mealCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 10,
+    marginBottom: 10,
+  },
+  mealImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 10,
+  },
+  mealInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  mealTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  customBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  customBadgeText: {
+    color: '#0A0E14',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  mealSubtitle: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  mealMacros: {
+    fontSize: 11,
+    marginTop: 3,
+  },
+  mealCheckCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginLeft: 8,
+  },
+  profileAvatarSection: {
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  avatarWrapper: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    borderWidth: 3,
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  avatarImage: {
+    width: 86,
+    height: 86,
+    borderRadius: 43,
+  },
+  avatarPlaceholder: {
+    width: 86,
+    height: 86,
+    borderRadius: 43,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarInitials: {
+    fontSize: 28,
+    fontWeight: '800',
+  },
+  avatarEditBadge: {
+    position: 'absolute',
+    bottom: 0,
+    right: 0,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  profileName: {
+    fontSize: 22,
+    fontWeight: '800',
+    marginTop: 10,
+  },
+  profileMemberSince: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  profilePronounTag: {
+    fontSize: 12,
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  membershipCompactCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  tierIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  tierLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  tierCurrentName: {
+    fontSize: 16,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  tierChangeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    gap: 4,
+    flexShrink: 1,
+    maxWidth: '48%',
+  },
+  tierChangeBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+    flexWrap: 'wrap',
+    textAlign: 'center',
+  },
+  editPencilBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  compositionMetricsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  compositionMetricCard: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  compositionMetricVal: {
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  compositionMetricLbl: {
+    fontSize: 11,
+    marginTop: 2,
+    fontWeight: '600',
+  },
+  compositionBarTrack: {
+    height: 10,
+    borderRadius: 5,
+    flexDirection: 'row',
+    overflow: 'hidden',
+    marginTop: 12,
+  },
+  compositionBarMuscle: {
+    backgroundColor: '#A3E635',
+  },
+  compositionBarFat: {
+    backgroundColor: '#38BDF8',
+  },
+  inputLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  textInput: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  genderRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  genderPill: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  genderPillText: {
+    fontSize: 13,
+  },
+  tripleInputRow: {
+    flexDirection: 'row',
+    marginTop: 12,
+  },
+  bottomNavBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 65,
+    borderTopWidth: 1,
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
-    backgroundColor: '#0A0E14',
-    borderTopWidth: 1,
-    borderTopColor: '#1C2430',
-    position: 'absolute',
-    bottom: 0,
-    width: '100%',
-    paddingBottom: 22,
-    paddingTop: 10,
   },
-  tabBarItem: {
+  navTabBtn: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
-    minWidth: 64,
+    paddingVertical: 6,
+    flex: 1,
   },
-  tabBarLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#64748B',
-    marginTop: 4,
+  navTabLabel: {
+    fontSize: 11,
+    marginTop: 3,
   },
-  tabBarLabelActive: {
-    color: '#A3E635',
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalBox: {
+    width: '100%',
+    maxWidth: 480,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
     fontWeight: '800',
+  },
+  modalBodyText: {
+    fontSize: 13,
+    marginTop: 6,
+    lineHeight: 18,
+  },
+  modalButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+  modalBtnPrimary: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderRadius: 10,
+    flexShrink: 1,
+  },
+  modalBtnSecondary: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderRadius: 10,
+    flexShrink: 1,
+  },
+  membershipSelectCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    marginTop: 10,
+  },
+  membershipSelectTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  membershipSelectDesc: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  cajaNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 12,
+    gap: 8,
+  },
+  cajaNoticeText: {
+    color: '#F59E0B',
+    fontSize: 11,
+    fontWeight: '600',
+    flex: 1,
+    lineHeight: 16,
+  },
+  recipeDetailImage: {
+    width: '100%',
+    height: 180,
+    borderRadius: 12,
+  },
+  recipeDetailSubtitle: {
+    fontSize: 13,
+    marginTop: 2,
+  },
+  recipeMacroBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: 10,
+    borderRadius: 10,
+    marginVertical: 12,
+  },
+  recipeSectionHeader: {
+    fontSize: 14,
+    fontWeight: '800',
+    marginTop: 12,
+    marginBottom: 6,
+  },
+  recipeBulletText: {
+    fontSize: 13,
+    marginBottom: 4,
+  },
+  recipeStepText: {
+    fontSize: 13,
+    marginBottom: 6,
+    lineHeight: 18,
+  },
+  mealPhotoOptionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginVertical: 8,
+  },
+  photoChoiceBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#263040',
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
+  },
+  photoChoiceBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  newMealPreviewImg: {
+    width: '100%',
+    height: 120,
+    borderRadius: 10,
+    marginBottom: 8,
+  },
+  actionOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    borderRadius: 12,
+    gap: 12,
+  },
+  actionOptionText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  settingsItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  settingsItemTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  notifItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 10,
+    marginTop: 10,
+    gap: 12,
+  },
+  notifTitle: {
+    fontSize: 14,
+    fontWeight: '700',
   },
 });
