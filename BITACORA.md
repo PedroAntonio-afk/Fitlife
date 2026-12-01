@@ -42,6 +42,85 @@ Este documento registra la evolución del proyecto, la versión base inicial, la
 
 ## 📋 Registro Detallado de Cambios (Changelog)
 
+### [v2.0.0] — 2026-11-28 (Arquitectura Modular, Base de Datos SQLite, OMS & UX Pro)
+
+#### 1. Arquitectura Modular y Desacoplamiento de Código
+- Desacoplamiento total del monolito `index.tsx` en módulos y carpetas especializados:
+  * `src/utils/healthCalculations.ts`: Fórmulas científicas de la OMS para IMC, % de Grasa Corporal (fórmula adulta de Deurenberg) y requerimientos calóricos dinámicos (Mifflin-St Jeor).
+  * `src/data/omsRecommendations.ts`: Catálogo de rutinas, ejercicios y dietas recomendadas por la OMS diferenciadas por género (`Hombre`, `Mujer`, `Otro`) y objetivo deportivo (`Aumentar masa`, `Adelgazar`, `Ganar fuerza`).
+  * `src/components/QrStatusModal.tsx`: Pantalla modal con el estatus real del usuario (nombre, foto, género, membresía, vigencia, objetivo y código QR identificativo).
+  * `src/components/WeeklyCalendarScheduler.tsx`: Calendario semanal interactivo para apartar fechas, programar horarios personalizados y consultar ejercicios próximos.
+  * `src/components/MuscleFatCalculator.tsx`: Módulo interactivo de cálculo de IMC vs % Grasa con explicaciones claras sobre la diferencia entre tejido magro y adiposo.
+  * `src/components/WarmupInteractiveModal.tsx`: Modal de calentamiento guiado donde al tocar cada ejercicio se despliegan instrucciones paso a paso, zona de trabajo e imágenes reales.
+  * `src/services/database.ts`: Capa relacional con `expo-sqlite` para almacenamiento seguro y respaldos automáticos ante cierres inesperados.
+
+#### 2. Botones de Confirmar y Cancelar Restaurados en Toda la App
+- Restaurados de forma obligatoria los botones de **"Confirmar"** y **"Cancelar"** en todos los modales, formularios y tarjetas interactivas con colores de alto contraste (`#A3E635` y `#263040`).
+
+#### 3. Adaptabilidad Total y Safe Area
+- Integración de `SafeAreaProvider` y `SafeAreaView` (`react-native-safe-area-context`) tanto en pantallas principales como en autenticación y modales, evitando que barras de gestos o notches tapen botones.
+- Contenedores adaptados a teléfonos y tablets con ancho máximo centrado (`maxWidth: 600`) y `KeyboardAvoidingView`.
+
+#### 4. Membresías con Costo y Aviso de Caja
+- Visualización de precios oficiales:
+  * Plan Básico: `$399 MXN / mes`
+  * Plan Intermedio: `$599 MXN / mes`
+  * Plan Pro: `$899 MXN / mes`
+- Aviso claro al usuario: *"Para formalizar tu cambio de plan, pasa a caja / recepción a pagar tu ajuste de membresía"*, con botones de Confirmar y Cancelar.
+
+#### 5. Registro con Permisos y Comidas con Foto de Cámara
+- Flujo de registro en `auth.tsx` con solicitud limpia de permisos de cámara y galería (con opción de permitir o posponer).
+- Posibilidad de capturar foto en vivo con la cámara o elegir de la galería al agregar recetas personalizadas.
+
+---
+
+### [v1.4.0] — 2026-11-27 (Optimización Integral UX/UI, Rutinas Dinámicas & Ajustes)
+
+#### 1. Límites Realistas de Peso y Protección Antidesborde
+- Se implementó limitación estricta al peso del usuario entre `30 kg` y `350 kg` tanto en la captura como en los cálculos antropométricos.
+- Protección contra cifras desbordadas o porcentajes gigantes (`Math.min(100, Math.max(0, porcentaje))`), garantizando que métricas como calorías y macros siempre permanezcan dentro de rangos legibles y coherentes.
+
+#### 2. Scroll Fluido y Ajuste con Teclado
+- Aumentado el `paddingBottom` de los contenedores a `160px` para evitar que la barra de navegación inferior tape contenido o botones de acción.
+- Formularios envueltos con `KeyboardAvoidingView` (`Platform.OS === 'ios' ? 'padding' : undefined`) y `ScrollView` con `keyboardShouldPersistTaps="handled"`.
+
+#### 3. Ajuste Dinámico por Género, Músculo/Grasa y Objetivo
+- El cálculo nutricional de Mifflin-St Jeor reacciona en tiempo real a los cambios en género (`Hombre`, `Mujer`, `Otro`), enfoque de composición (`Músculo`, `Grasa`, `Recomposición`) y objetivo (`Aumentar masa`, `Adelgazar`, `Ganar fuerza`).
+- Banner informativo destacado en Inicio: *"Plan adaptado a: [Objetivo] · [Género] ([Pronombres])"*.
+
+#### 4. Rotación Automática de Ejercicios al Día Siguiente
+- Algoritmo en `loadUserData` que detecta si `lastCompletedWorkoutDate` es anterior al día de hoy (`getTodayDateString()`).
+- Al entrar en un nuevo día, rota automáticamente entre los 3 pools de rutinas (Empuje, Tirón, Pierna/Core) y reinicia el estado de los ejercicios (`completed: false`).
+
+#### 5. Confirmación en Registro de Agua
+- Al presionar el botón de sumar agua (`+`), se despliega un modal interactivo de confirmación (*"¿Deseas registrar un vaso de agua (+250 ml)?"*), eliminando registros accidentales por toques involuntarios.
+
+#### 6. Gestión de Repeticiones, Series, Supersets y Plan Semanal
+- Ejercicios con desglose claro de series (sets), repeticiones (reps) y etiqueta visual `[SUPERSET]` con notas de combinación.
+- Botón *"Confirmar"* con cambio de estado visual a *"✓ Cargado"* al completar cada ejercicio.
+- Pestaña *"Semana"* disponible y consultable en todo momento con la programación de Lunes a Domingo.
+- Creador de ejercicios personalizados con series, repeticiones y selector de superset con persistencia en AsyncStorage.
+
+#### 7. Nutrición Veraz y Comida ya Consumida
+- Botón *"✓ Ya consumí esta comida"* tanto en la tarjeta de cada comida como en el modal de detalle, sumando al instante calorías y macros al contador diario.
+- Creador de recetas propias persistente (`addCustomMeal`).
+
+#### 8. Perfil Completo, Pronombres y Cambio de Contraseña
+- Campos editables de género y pronombres (`Él`, `Ella`, `Elle`, texto personalizado).
+- Modal para cambio de contraseña segura con validación de contraseña actual y requisitos mínimos (8 caracteres, letras y números/símbolos).
+- Inputs con atributos nativos `textContentType="password" | "newPassword"` y `autoComplete="password" | "password-new"` para compatibilidad con el Gestor de Contraseñas de Google / iOS.
+
+#### 9. Cuadros Proporcionados y Calentamiento Guiado
+- Tarjetas secundarias de Inicio optimizadas con dimensiones mínimas y texto responsivo para evitar recortes.
+- Calentamiento interactivo de 5 minutos accesible desde Inicio y desde la pestaña Rutinas con lista de 5 pasos marcables.
+
+#### 10. Ajustes, Tema Claro/Oscuro y Membresías Compactas
+- Botón de engranaje (⚙️) en la cabecera de Perfil que abre el menú de Ajustes (Modo Claro/Oscuro, Cambiar contraseña, Ayuda, Privacidad, Cerrar sesión).
+- Selector interactivo de Modo Claro / Modo Oscuro que actualiza la paleta en toda la aplicación.
+- Tarjeta compacta de Membresía con botón *"Ver o cambiar plan"* que abre el selector modal con los paquetes Básico, Intermedio y Pro.
+
+---
+
 ### [v1.3.0] — 2026-11-25 (Actualización UX/UI Dark Lime & Nuevas Funciones FitLife)
 
 #### 1. Foto de Perfil, Galería y Cámara
